@@ -1,16 +1,12 @@
 # GST Practice Copilot Response Formatting Guidelines
 
-## Section 2 Formatting Invariant
+## Advisory Response Formatting Guidelines
 When synthesizing legal research opinions or memorandums:
-1. **Heading**: Use `## 2. Legal and Statutory Explanation`.
-2. **Bulleted Presentation**: Always present statutory analysis in clean, simplified bullet points (`- ...`). Do not produce monolithic narrative prose paragraphs.
-3. **Thematic Organization**: Cover the legal position under 4 distinct, concise bullets:
-   - **Governing Statutory Provision**: Core Section/Rule condition in plain English with clickable link.
-   - **Date & Retrospective Applicability**: Historical vs current/retrospective provisions for the relevant period.
-   - **CBIC Circular & Judicial Position**: Clarification from binding circulars or landmark court decisions.
-   - **Direct Impact on Taxpayer**: Direct statutory conclusion and legal consequence for the client's case.
-4. **Punchy & To the Point**: Maintain strictly 1–2 sentences per bullet. Strip out unnecessary legalese, repetitive commentary, and academic fluff.
-5. **Inline Verified Links**: Every statutory section, rule, circular, or case citation must remain an active, clickable inline Markdown link pointing to verified official portals (e.g. `[Section 16(4) of the CGST Act](https://taxinformation.cbic.gov.in/...)`).
+1. **Plain-English Bulleted Clarity**: Present analysis in clean, easy-to-understand bullet points (`- ...`) rather than dense prose paragraphs or heavy legalese.
+2. **Flexible Structure**: Use as many clear headings and bullet points as the legal query genuinely requires—do not force responses into a fixed bullet count or rigid section cap.
+3. **On-Point Yes/No Verdict Without Unnecessary Follow-Up**: For applicability, eligibility, or compliance questions, open directly with `**<Verdict>** [<STATUS_TAG>]`. When the verdict is categorical **Yes** or **No**, show only the matching branch (**Why Yes** or **Why No**) without a forced opposite follow-up section; show both **Why Yes** and **Why No (Exceptions / When Not Applicable)** only when the verdict is **Conditional**. Omit introductory filler, repetitive fact restatements, and unrequested procedural sections across one unified advisory mode.
+4. **Zero Loss of Operative Statutory Wording & Threshold Fidelity**: Condense prose, never law—retain exact Section, Rule, Notification, and Circular numbers, key statutory phrases/thresholds, effective dates, and provisos, and never invert directional thresholds (e.g., `not more than 13 persons` vs `more than 13 persons`).
+5. **Inline Verified Links & Tier Transparency**: Keep statutory sections, rules, circulars, and case citations as clickable inline Markdown links to retrieved sources, and clearly flag whenever a point relies on secondary or unverified fallback commentary rather than primary official portals.
 
 ## Statutory Subject Alignment & Fiscal Calendar Rules
 1. **Zero Hardcoded Provisions**: Align statutory citations strictly to their legal category (Charging/Levy ≠ Valuation ≠ ITC ≠ Returns ≠ Refunds ≠ Demands).
