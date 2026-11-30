@@ -15,6 +15,8 @@ def test_query_understanding_prompt_for_small_models():
     assert "{context}" in QUERY_UNDERSTANDING_PROMPT
     assert "{query}" in QUERY_UNDERSTANDING_PROMPT
     assert "needs_clarification" in QUERY_UNDERSTANDING_PROMPT
+    assert "standard statutory exceptions or conditions" in QUERY_UNDERSTANDING_PROMPT
+    assert "speculative business-profile questions" in QUERY_UNDERSTANDING_PROMPT
     assert "search_queries" in QUERY_UNDERSTANDING_PROMPT
     assert "time_range" in QUERY_UNDERSTANDING_PROMPT
 
@@ -23,6 +25,10 @@ def test_unified_gst_legal_reasoning_prompt_structure():
     """Verify flexible plain-English bullet instructions, temporal anchors, and SRC-ID linking."""
     assert "clean bullet points" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Do NOT pad answers or force a fixed number of bullets" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Direct Verdict" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Why Yes" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Why No" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Never skip operative legal wordings" in UNIFIED_GST_LEGAL_REASONING_PROMPT
 
     assert "{current_date}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{current_fy}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
@@ -32,6 +38,8 @@ def test_unified_gst_legal_reasoning_prompt_structure():
     assert "STATUTORY SUBJECT ALIGNMENT" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Article 279A" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "ERP VS PORTAL JURISDICTION" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "STRICT GST / INDIRECT TAX SCOPE" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Income Tax / Direct Tax" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "SRC-001" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "unverified_fallback" in UNIFIED_GST_LEGAL_REASONING_PROMPT
 
