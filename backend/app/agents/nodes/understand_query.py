@@ -69,10 +69,22 @@ def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
 
     q_clean = re.sub(r"[^\w\s()\-/]", " ", query).strip()
     keywords = " ".join(q_clean.split()[:8])
+    litigation_signals = bool(
+        re.search(
+            r"\b(?:court|tribunal|gstat|cestat|appeal|writ|stay|challenge|ultra\s+vires|validity|precedent)\b",
+            query,
+            re.IGNORECASE,
+        )
+    )
+    third_query = (
+        f"{' '.join(targets[:2]) or keywords} High Court Supreme Court GSTAT GST"
+        if litigation_signals
+        else f"{' '.join(targets[:2]) or keywords} CBIC notification threshold effective date"
+    )
     queries = [
         f"{keywords} CGST IGST statutory provision",
         f"{' '.join(targets[:2]) or keywords} CBIC circular notification",
-        f"{' '.join(targets[:2]) or keywords} High Court Supreme Court GSTAT GST",
+        third_query,
     ]
     time_range = "year" if re.search(r"\b(?:latest|recent|this\s+year|2026)\b", query, re.IGNORECASE) else None
 
@@ -83,6 +95,44 @@ def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
         search_queries=normalize_llm_search_queries(queries, max_queries=3),
         time_range=time_range,
     )
+
+
+_CLARIFY_REPLY_PREFIX_RE = re.compile(
+    r"^\s*(?:yes|no|yeah|nope|it\s+is|it's|we\s+are|they\s+are|generally|"
+    r"both|neither|for\b|on\b|filed\b|the\s+(?:vehicle|machinery|company|client)|"
+    r"regular|composition|taxable|exempt|passenger|commercial)\b",
+    re.IGNORECASE,
+)
+_CLARIFY_GENERIC_TOKENS = frozenset({
+    "lakh", "crore", "worth", "amount", "taxpayer", "company", "client", "business",
+    "goods", "services", "supply", "supplies", "government", "india", "eligible",
+    "claim", "claimed", "credit", "section", "rule", "under", "what", "which",
+    "when", "where", "does", "that", "this", "with", "from", "have", "been",
+    "applicable", "clarification", "needed", "before", "final", "advisory",
+    "please", "confirm", "missing", "details", "identified", "accurate", "answer",
+})
+
+
+def _is_clarification_reply(current_query: str, root_query: str, clarification_text: str) -> bool:
+    """Distinguishes an answer to a clarification prompt from an unrelated new GST question."""
+    q = (current_query or "").strip()
+    if not q:
+        return False
+    if _CLARIFY_REPLY_PREFIX_RE.match(q):
+        return True
+    words = q.split()
+    if len(words) <= 7 and not q.endswith("?"):
+        return True
+
+    prior_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]{4,}", f"{root_query} {clarification_text}".lower())
+        if tok not in _CLARIFY_GENERIC_TOKENS
+    }
+    curr_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]{4,}", q.lower())
+        if tok not in _CLARIFY_GENERIC_TOKENS
+    }
+    return bool(prior_tokens & curr_tokens)
 
 
 def _extract_active_exchange(messages: list[dict[str, Any]], current_query: str) -> tuple[str, str, bool]:
@@ -107,24 +157,35 @@ def _extract_active_exchange(messages: list[dict[str, Any]], current_query: str)
 
         user_parts = [m.get("content", "").strip() for m in chain if m.get("role") == "user" and m.get("content")]
         root_query = user_parts[0] if user_parts else ""
-        followups = [*user_parts[1:], current_query.strip()]
-        effective_query = (
-            f"{root_query} (Clarification details: {'; '.join(p for p in followups if p)})"
-            if root_query
-            else current_query
-        )
+        clar_text = last_msg.get("content") or ""
 
+        if _is_clarification_reply(current_query, root_query, clar_text):
+            followups = [*user_parts[1:], current_query.strip()]
+            effective_query = (
+                f"{root_query} (Clarification details: {'; '.join(p for p in followups if p)})"
+                if root_query
+                else current_query
+            )
+            lines = [
+                f"{(m.get('role') or 'user').upper()}: {(m.get('content') or '').strip().replace(chr(10), ' ')[:400]}"
+                for m in chain[-6:]
+            ]
+            return "\n".join(lines), effective_query, True
+
+        return "None (User started a new independent GST topic)", current_query, False
+
+    # Follow-up question: pass recent exchange context when query is short or uses follow-up phrasing
+    is_short_or_followup = len(current_query.split()) <= 12 or bool(
+        re.match(
+            r"^\s*(?:what\s+if|what\s+about|how\s+about|and\s+(?:if|for|what)|in\s+that\s+case|same\s+for)\b",
+            current_query,
+            re.IGNORECASE,
+        )
+    )
+    if is_short_or_followup and len(messages) >= 2:
+        recent = messages[-4:]
         lines = [
             f"{(m.get('role') or 'user').upper()}: {(m.get('content') or '').strip().replace(chr(10), ' ')[:400]}"
-            for m in chain[-6:]
-        ]
-        return "\n".join(lines), effective_query, True
-
-    # New independent question: pass only minimal context if the query looks like a short follow-up
-    if len(current_query.split()) <= 7 and len(messages) >= 2:
-        recent = messages[-2:]
-        lines = [
-            f"{(m.get('role') or 'user').upper()}: {(m.get('content') or '').strip().replace(chr(10), ' ')[:250]}"
             for m in recent
         ]
         return "\n".join(lines), current_query, False
@@ -216,10 +277,15 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
         if parsed_plan is None:
             parsed_plan = _heuristic_fallback(effective_query, current_fy)
 
-        # Enforce one-shot clarification guard: never trap the user in repeated clarification loops
+        # Enforce one-shot clarification guard and prevent empty-prompt fallthrough
         needs_clarification = bool(parsed_plan.needs_clarification) and not already_clarified
-        clarification_prompt = parsed_plan.clarification_question if needs_clarification else ""
-        missing_facts = parsed_plan.missing_facts if needs_clarification else []
+        missing_facts = [m.strip() for m in parsed_plan.missing_facts if m and m.strip()] if needs_clarification else []
+        clarification_prompt = (parsed_plan.clarification_question or "").strip() if needs_clarification else ""
+        if needs_clarification and not clarification_prompt:
+            if missing_facts:
+                clarification_prompt = "\n".join(f"- Please clarify: {fact}" for fact in missing_facts[:2])
+            else:
+                needs_clarification = False
 
         # Strip hallucinated Notification/Circular numbers from target_sections if absent from query
         query_lower = effective_query.lower()
@@ -234,10 +300,22 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
                 continue
             filtered_targets.append(t_clean)
 
-        # Normalize queries deterministically (cap at 3 to prevent SearXNG upstream bursts)
-        clean_queries = normalize_llm_search_queries(parsed_plan.search_queries, max_queries=3)
-        if not clean_queries:
-            clean_queries = _heuristic_fallback(effective_query, current_fy).search_queries[:3]
+        if needs_clarification:
+            clean_queries: list[str] = []
+        else:
+            # Normalize queries deterministically (cap at 3) and inject missing target sections/threshold cues
+            raw_queries = list(parsed_plan.search_queries or [])
+            if filtered_targets:
+                primary_target = filtered_targets[0]
+                if raw_queries and not any(primary_target.lower() in q.lower() for q in raw_queries):
+                    raw_queries[0] = f"{primary_target} {raw_queries[0]}"
+            if re.search(r"\b(?:crore|lakh|threshold|turnover|limit|e-?invoic)\b", effective_query, re.IGNORECASE):
+                if raw_queries and not any("notification" in q.lower() for q in raw_queries):
+                    raw_queries.append(f"{' '.join(filtered_targets[:1]) or 'GST'} notification threshold crore")
+
+            clean_queries = normalize_llm_search_queries(raw_queries, max_queries=3)
+            if not clean_queries:
+                clean_queries = _heuristic_fallback(effective_query, current_fy).search_queries[:3]
 
         time_range = parsed_plan.time_range if parsed_plan.time_range in ("day", "week", "month", "year") else None
 

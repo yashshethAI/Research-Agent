@@ -26,6 +26,7 @@ NODE_STEP_LABELS: dict[str, str] = {
     "understand_query": "Analyzed query, conversation history & research plan",
     "retrieve_evidence": "Searched sources & extracted query-relevant passages",
     "synthesize_answer": "Drafted plain-English bulleted GST advisory",
+    "verify_answer": "Audited draft claims against retrieved evidence",
     "validate_citations": "Audited inline links and statutory citations",
     "save_session": "Persisted conversation and diagnostic trace",
 }
@@ -59,6 +60,8 @@ async def chat_endpoint(request: ChatRequest) -> ChatResponse:
             llm_configured=llm_factory.is_configured(),
             search_tiers_used=state_dict.get("attempted_tiers", []),
             node_errors=state_dict.get("node_errors", []),
+            confidence_score=state_dict.get("citation_validation", {}).get("confidence_score"),
+            verification_status=state_dict.get("verification_result", {}).get("status"),
             status="completed",
         )
     except Exception as e:
@@ -92,6 +95,8 @@ async def chat_stream_endpoint(request: ChatRequest) -> StreamingResponse:
             needs_clarification = False
             attempted_tiers: list[str] = []
             node_errors: list[dict[str, Any]] = []
+            confidence_score: int | None = None
+            verification_status: str | None = None
 
             queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
@@ -136,6 +141,9 @@ async def chat_stream_endpoint(request: ChatRequest) -> StreamingResponse:
                                 evidence_records = node_output["evidence_records"]
                             if node_output.get("citation_validation"):
                                 citations = node_output["citation_validation"].get("verified_citations", [])
+                                confidence_score = node_output["citation_validation"].get("confidence_score")
+                            if node_output.get("verification_result"):
+                                verification_status = node_output["verification_result"].get("status")
                             if "needs_clarification" in node_output:
                                 needs_clarification = node_output["needs_clarification"]
                             if node_output.get("attempted_tiers"):
@@ -182,6 +190,8 @@ async def chat_stream_endpoint(request: ChatRequest) -> StreamingResponse:
                 "needs_clarification": needs_clarification,
                 "search_tiers_used": attempted_tiers,
                 "node_errors": node_errors,
+                "confidence_score": confidence_score,
+                "verification_status": verification_status,
             }
             yield f"data: {json.dumps(complete_event)}\n\n"
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -22,8 +23,23 @@ from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory
 
 logger = logging.getLogger(__name__)
 
-_MAX_PROMPT_EXCERPT_CHARS = 1600
-_MAX_PROMPT_EVIDENCE_TOTAL_CHARS = 6800
+_MAX_PROMPT_EXCERPT_CHARS = 2000
+_MAX_PROMPT_EVIDENCE_TOTAL_CHARS = 9000
+
+_PREAMBLE_PATTERNS = (
+    re.compile(r"^(?:Based on|According to|After reviewing|From) the (?:retrieved|provided|above) (?:evidence|sources|documents)[^.\n]*[.:]\s*\n+", re.IGNORECASE),
+    re.compile(r"^(?:Here is|Below is) (?:the|a clear|an) [^\n]*advisory[^\n]*:\s*\n+", re.IGNORECASE),
+)
+
+
+def _clean_advisory_preamble(text: str) -> str:
+    """Strips boilerplate LLM opening lines while preserving substantive bullets/verdicts."""
+    cleaned = (text or "").strip()
+    for pat in _PREAMBLE_PATTERNS:
+        candidate = pat.sub("", cleaned, count=1).strip()
+        if candidate:
+            cleaned = candidate
+    return cleaned
 
 
 def _prioritize_evidence_for_llm(evidence: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
@@ -34,9 +50,24 @@ def _prioritize_evidence_for_llm(evidence: list[dict[str, Any]], limit: int) -> 
         key=lambda e: (
             fetch_rank.get(e.get("fetch_status", "snippet_only"), 3),
             tier_rank.get(e.get("source_tier", "unverified_fallback"), 3),
+            1 if "content-page/explore-" in (e.get("url") or "").lower() else 0,
         ),
     )
-    return ordered[:limit]
+
+    unique: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for item in ordered:
+        ckey = item.get("canonical_key") or ""
+        hkey = item.get("sha256_hash") or ""
+        dedup_key = ckey or (hkey if hkey and not hkey.startswith("snippet-") else "")
+        if dedup_key:
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+        unique.append(item)
+        if len(unique) >= limit:
+            break
+    return unique
 
 
 async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
@@ -68,6 +99,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 "To give you an accurate answer under the right statutory provision, please confirm:\n\n"
                 f"{state.clarification_prompt}\n"
                 + (f"\n**Missing details identified:**\n{missing_block}\n" if missing_block else "")
+                + "\n*Reply with these details to get a tailored advisory, or ask a new GST question directly to start a fresh topic.*"
             ).strip()
             dur = int((time.perf_counter() - t0) * 1000)
             trace.append(make_trace_entry("synthesize_answer", state.search_tier, "clarification", dur))
@@ -211,6 +243,8 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
 
             if not content_text.strip():
                 raise RuntimeError("LLM returned empty response (reasoning likely exhausted max_tokens)")
+
+            content_text = _clean_advisory_preamble(content_text)
 
             dur = int((time.perf_counter() - t0) * 1000)
             trace.append(make_trace_entry(
