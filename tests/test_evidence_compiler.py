@@ -117,3 +117,69 @@ def test_detect_error_or_404_page():
 
     assert detect_error_or_404_page("Taxmann - Page Not Found", "Sorry, the page you requested was not found.") is True
     assert detect_error_or_404_page("Section 17(5) CGST Act", "Motor vehicles blocked credit under Section 17(5)(a).") is False
+
+
+def test_extract_passages_prefers_operative_clause_over_amendment_footnote():
+    from backend.app.tools.evidence_extractor import extract_relevant_passages
+
+    sec16_text = (
+        "Section 16. Eligibility and conditions for taking input tax credit.\n\n"
+        "(1) Every registered person shall be entitled to take credit of input tax charged on any supply.\n\n"
+        "(2) Notwithstanding anything contained in this section, no registered person shall be entitled to credit "
+        "unless he is in possession of a tax invoice and has received the goods or services. "
+        + ("Additional conditions under clause (aa) and clause (ba) apply for GSTR-2B matching. " * 14)
+        + "\n\n(4) A registered person shall not be entitled to take input tax credit in respect of any invoice "
+        "or debit note for supply of goods or services or both after the thirtieth day of November following the "
+        "end of financial year to which such invoice or debit note pertains, or furnishing of the relevant annual return, whichever is earlier.\n\n"
+        "1. Inserted vide Notification No. 39/2021-C.T. dated 21.12.2021.\n"
+        "6. Substituted (w.e.f. 1st October, 2022 vide Notification No. 18/2022-CT dated 28.09.2022) by s. 100 of The Finance Act 2022 "
+        "for 'due date of furnishing of the return under section 39 for the month of September'."
+    )
+
+    excerpt = extract_relevant_passages(
+        sec16_text,
+        query="What is the time limit for claiming ITC under Section 16(4)?",
+        target_terms=["Section 16(4)"],
+        max_total_chars=1500,
+    )
+    assert "thirtieth day of November" in excerpt
+
+
+def test_sufficiency_deduplicates_mirrored_cbic_views_and_checks_threshold_delegation():
+    from backend.app.tools.evidence_extractor import compile_relevant_evidence, is_evidence_sufficient
+
+    rule48_body = (
+        "Rule 48. Manner of issuing invoice.\n\n"
+        "(4) The invoice shall be prepared by such class of registered persons as may be notified by the Government, "
+        "on the recommendations of the Council, by obtaining an Invoice Reference Number on the Common Portal."
+    )
+    records = compile_relevant_evidence(
+        parsed_docs=[
+            {
+                "url": "https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/rules/cgst_rules/active/chapter6/rule48_v1.00.html",
+                "title": "Rule 48",
+                "text": rule48_body,
+                "fetch_status": "fetched",
+                "sha256_hash": "hash-html-r48",
+            },
+            {
+                "url": "https://taxinformation.cbic.gov.in/content-page/explore-rules/1000139/1000001",
+                "title": "Explore",
+                "text": f">> GST Rules\nCentral Goods and Services Tax Rules, 2017\n{rule48_body}",
+                "fetch_status": "fetched",
+                "sha256_hash": "hash-spa-r48",
+            },
+        ],
+        query="A company has an aggregate turnover of ₹7 crore. Is e-invoicing mandatory?",
+        research_plan={"target_sections": ["Rule 48(4)"]},
+        tier="official",
+    )
+
+    sufficient, reason = is_evidence_sufficient(
+        records,
+        query="A company has an aggregate turnover of ₹7 crore. Is e-invoicing mandatory?",
+        research_plan={"target_sections": ["Rule 48(4)"]},
+        min_sources=2,
+    )
+    assert sufficient is False
+    assert "delegates thresholds" in reason or "Only 1 relevant unique" in reason

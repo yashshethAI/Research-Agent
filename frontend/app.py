@@ -156,9 +156,18 @@ for idx, msg in enumerate(st.session_state.messages):
 
         evidence = metadata.get("evidence", [])
         if evidence:
-            render_evidence_panel(evidence)
+            render_evidence_panel(
+                evidence,
+                confidence_score=metadata.get("confidence_score"),
+                verification_status=metadata.get("verification_status"),
+            )
 
-        if role == "assistant" and content and not content.startswith("Error"):
+        if (
+            role == "assistant"
+            and content
+            and not content.startswith("Error")
+            and not metadata.get("needs_clarification")
+        ):
             st.download_button(
                 label="📥 Download Legal Advisory (.md)",
                 data=content,
@@ -188,6 +197,8 @@ if user_prompt:
             evidence_list: list[dict] = []
             research_id = None
             needs_clarification = False
+            confidence_score = None
+            verification_status = None
 
             try:
                 for event_data in api_client.stream_chat(
@@ -214,26 +225,31 @@ if user_prompt:
                         if step_key not in seen_steps:
                             seen_steps.add(step_key)
                             if node == "understand_query":
-                                st.write(f"📋 **Stage 1/5:** {label}")
-                                status_box.update(label=f"🔍 Stage 1/5: {label}...")
+                                st.write(f"📋 **Stage 1/6:** {label}")
+                                status_box.update(label=f"🔍 Stage 1/6: {label}...")
                             elif node == "retrieve_evidence":
-                                st.write(f"🌐 **Stage 2/5:** {label}")
-                                status_box.update(label=f"🌐 Stage 2/5: {label}...")
+                                st.write(f"🌐 **Stage 2/6:** {label}")
+                                status_box.update(label=f"🌐 Stage 2/6: {label}...")
                             elif node == "synthesize_answer":
-                                st.write(f"✍️ **Stage 3/5:** {label}")
-                                status_box.update(label=f"✍️ Stage 3/5: {label}...")
+                                st.write(f"✍️ **Stage 3/6:** {label}")
+                                status_box.update(label=f"✍️ Stage 3/6: {label}...")
+                            elif node == "verify_answer":
+                                st.write(f"🔎 **Stage 4/6:** {label}")
+                                status_box.update(label=f"🔎 Stage 4/6: {label}...")
                             elif node == "validate_citations":
-                                st.write(f"⚖️ **Stage 4/5:** {label}")
-                                status_box.update(label=f"⚖️ Stage 4/5: {label}...")
+                                st.write(f"⚖️ **Stage 5/6:** {label}")
+                                status_box.update(label=f"⚖️ Stage 5/6: {label}...")
                             elif node == "save_session":
-                                st.write(f"💾 **Stage 5/5:** {label}")
-                                status_box.update(label=f"💾 Stage 5/5: {label}...")
+                                st.write(f"💾 **Stage 6/6:** {label}")
+                                status_box.update(label=f"💾 Stage 6/6: {label}...")
 
                     elif event_type == "complete":
                         answer_text = event_data.get("answer", "")
                         evidence_list = event_data.get("evidence", [])
                         research_id = event_data.get("research_id")
                         needs_clarification = event_data.get("needs_clarification", False)
+                        confidence_score = event_data.get("confidence_score")
+                        verification_status = event_data.get("verification_status")
                         status_label = (
                             "❓ Clarification Requested" if needs_clarification
                             else "✅ Legal Research Explanation Completed"
@@ -251,7 +267,11 @@ if user_prompt:
                 st.markdown(answer_text)
 
                 if evidence_list:
-                    render_evidence_panel(evidence_list)
+                    render_evidence_panel(
+                        evidence_list,
+                        confidence_score=confidence_score,
+                        verification_status=verification_status,
+                    )
 
                 st.session_state.messages.append({
                     "role": "assistant",
@@ -260,6 +280,8 @@ if user_prompt:
                         "research_id": research_id,
                         "evidence": evidence_list,
                         "needs_clarification": needs_clarification,
+                        "confidence_score": confidence_score,
+                        "verification_status": verification_status,
                     },
                 })
 

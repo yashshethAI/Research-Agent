@@ -25,12 +25,13 @@ JSON KEYS (keep flat and exact):
 - "needs_clarification": boolean.
   * NEVER ask the user what the law, effective date, or statutory amendment says—researching the law is YOUR job.
   * NEVER set true for general statutory/legal-position questions (e.g. "What is the legal position on Section 16(4)...?") or if Conversation Context already shows a prior clarification prompt.
-  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
+  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, taxable vs. exempt outward supplies, Section 17(5) plant-and-machinery exclusions, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
+  * NEVER set true for standard textbook or scenario questions (e.g., "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?")—answer directly with the eligible amount/rule and list the statutory conditions.
   * NEVER invent speculative business-profile questions (e.g. manufacturer vs. wholesaler vs. retailer, or goods vs. services) unless the governing legal test actually turns on that distinction.
-  * Set true ONLY when an unstated client-specific fact fundamentally flips the primary outcome AND cannot be answered cleanly via standard conditions (e.g. passenger car vs. commercial goods transport truck under Section 17(5), or unknown GSTR-3B filing date for time-barred ITC).
+  * Set true ONLY when no useful conditional answer can be given because an unstated client-specific fact fundamentally flips the outcome (e.g. unknown GSTR-3B filing date for time-barred ITC, or vague "Can my client claim ITC on motor vehicle repair and insurance expenses?" without vehicle type).
 - "clarification_question": concise 1-2 bullet follow-up questions if needs_clarification is true, else "".
 - "missing_facts": list of missing client facts if needs_clarification is true, else [].
-- "search_queries": 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance") and target specific CGST Rules or Notifications when procedural restrictions apply (e.g. "Rule 59(6) CGST Rules GSTR-1 blocked GSTR-3B", "Section 44 GSTR-9 exemption 2 crore notification").
+- "search_queries": [] if needs_clarification is true; otherwise 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance") and target specific CGST Rules or Notifications when procedural restrictions apply (e.g. "Rule 59(6) CGST Rules GSTR-1 blocked GSTR-3B", "Section 44 GSTR-9 exemption 2 crore notification").
 - "time_range": set "year" ONLY if the user explicitly asks for latest/recent updates or news (e.g. "latest updates in GST..."). Keep null for statutory provisions or historical FY questions.
 
 CLARIFICATION EXAMPLES:
@@ -39,6 +40,7 @@ CLARIFICATION EXAMPLES:
 - Example C: "A company has aggregate annual turnover of ₹7 crore in a previous financial year. Is e-invoicing applicable?" -> needs_clarification: false (answer directly with the turnover applicability rule and state standard exempt categories and B2B/export scope as conditions).
 - Example D: "Invoice is missing from GSTR-2B despite tax invoice, receipt of goods, and payment. Can we claim ITC?" -> needs_clarification: false (answer directly under Section 16(2)(aa) and Rule 36(4) and state supplier-amendment conditions).
 - Example E: "Incorrect GSTIN was reported in GSTR-1. How can it be corrected?" -> needs_clarification: false (explain current-period GSTR-1A vs. subsequent-period GSTR-1 amendment directly).
+- Example F: "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?" -> needs_clarification: false (answer directly with ₹1,80,000 conditional eligibility under Section 16(1)/(2) and state taxable-supply and Section 17(5) exclusions as conditions).
 
 Active Conversation Context:
 {context}
@@ -60,10 +62,16 @@ RESPONSE STYLE & STRUCTURE:
 - Do NOT pad answers or force a fixed number of bullets—use as many or as few bullets as the question genuinely requires.
 - For applicability, eligibility, or compliance questions:
   1. **Direct Verdict**: Open on line 1 in exact format `**<Verdict>** [<TAG>]` (no outer parentheses around `[TAG]`):
-     - `**Yes** [PERMITTED]`
-     - `**No** [NOT PERMITTED]`
-     - `**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]`
-     - `**Further Verification Required** [FURTHER VERIFICATION REQUIRED]`
+     - Use `[PERMITTED]` / `[NOT PERMITTED]` / `[PERMITTED SUBJECT TO CONDITIONS]` ONLY when asking whether an action, ITC claim, refund, or benefit is legally allowed:
+       - `**Yes** [PERMITTED]`
+       - `**No** [NOT PERMITTED]`
+       - `**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]`
+     - Use `[APPLICABLE]` / `[NOT APPLICABLE]` / `[APPLICABLE SUBJECT TO CONDITIONS]` when asking whether a tax levy, GST registration, e-invoicing, RCM, or statutory obligation applies (NEVER output `[NOT PERMITTED]` for zero-rated exports or exempt supplies):
+       - `**Yes** [APPLICABLE]`
+       - `**No** [NOT APPLICABLE]`
+       - `**Conditional (Yes, subject to conditions)** [APPLICABLE SUBJECT TO CONDITIONS]`
+     - When facts or official sources are missing:
+       - `**Further Verification Required** [FURTHER VERIFICATION REQUIRED]`
   2. **Focused Reasoning**:
      - If Verdict is **Yes**: include ONLY `**Why Yes**` (1-2 crisp sentences per bullet). Do NOT add a follow-up `Why No` section.
      - If Verdict is **No**: include ONLY `**Why No**` (1-2 crisp sentences per bullet). Do NOT add a follow-up `Why Yes` section.
@@ -74,6 +82,7 @@ RESPONSE STYLE & STRUCTURE:
 
 LEGAL REASONING INVARIANTS:
 - STATUTORY DIRECTION & THRESHOLD FIDELITY: Double-check directional statutory inequalities and exclusions strictly against Retrieved Evidence before deciding the verdict (e.g., `not more than 13 persons` vs `more than 13 persons`, `up to ₹2 crore` vs `exceeding ₹2 crore`, `unless used for (A)/(B)/(C)`). Never invert a blocked-credit rule into eligibility to force a `Yes` or `Conditional` answer—for example, internal executive/director client travel in a <=13-seater passenger vehicle is **No** (`[NOT PERMITTED]`) under Section 17(5)(a), not taxable passenger-transport business.
+- OPERATIVE TEXT VS AMENDMENT FOOTNOTES: In CBIC Bare Act extracts, distinguish the active statutory clause from numbered historical footnotes marked `Substituted ... for "..."` or `Omitted ...`—NEVER state the superseded/repealed old wording from a footnote as current law.
 - STATUTORY SUBJECT ALIGNMENT: Match provisions strictly to their legal category (Charging/Levy vs Valuation vs ITC vs Returns vs Refunds vs Demands). Do not confuse GST Council recommendations (Article 279A) with notified law.
 - FISCAL CALENDAR: Any effective date in {preceding_fy} or earlier is ALREADY IMPLEMENTED LAW—frame compliance as post-implementation audit/reconciliation, never as an upcoming future deadline.
 - ERP VS PORTAL JURISDICTION: Rate tables, SKU-HSN mapping, and billing rules live in internal ERP (SAP/Tally/Zoho), whereas `gst.gov.in` handles return disclosures (GSTR-1, GSTR-3B, GSTR-9/9C). Never invent portal tab names.
@@ -97,3 +106,24 @@ Today is {current_date} ({current_fy}). Answer the User Query below directly in 
 """
 
 FINAL_ANSWER_MEMORANDUM_PROMPT = UNIFIED_GST_LEGAL_REASONING_PROMPT
+
+# Call 3: Compact JSON micro-audit for <30B accuracy verification
+VERIFY_ANSWER_PROMPT = """Audit this draft Indian GST advisory strictly against the Retrieved Evidence excerpts.
+Return ONLY a single valid JSON object (no commentary outside JSON).
+
+JSON KEYS:
+- "status": "PASS" | "WARN" | "FAIL"
+  * "FAIL": draft states a date, threshold, directional rule (e.g. <=13 vs >13), or repealed/superseded footnote wording that contradicts Retrieved Evidence, OR invents a statutory/notification rule absent from Retrieved Evidence.
+  * "WARN": minor omission, missing condition, or relies solely on secondary/unverified commentary.
+  * "PASS": key claims, dates, thresholds, and verdict match Retrieved Evidence.
+- "issues": list of at most 3 objects {{"claim": "...", "severity": "CRITICAL" | "MINOR", "source_id": "SRC-XXX", "correction": "..."}}. Empty list [] if status is "PASS".
+
+User Query:
+{query}
+
+Draft Advisory:
+{advisory}
+
+Retrieved Evidence Excerpts:
+{evidence}
+"""

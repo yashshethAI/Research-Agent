@@ -6,6 +6,7 @@ from backend.app.agents.prompts import (
     FINAL_ANSWER_MEMORANDUM_PROMPT,
     QUERY_UNDERSTANDING_PROMPT,
     UNIFIED_GST_LEGAL_REASONING_PROMPT,
+    VERIFY_ANSWER_PROMPT,
 )
 
 
@@ -16,7 +17,9 @@ def test_query_understanding_prompt_for_small_models():
     assert "{query}" in QUERY_UNDERSTANDING_PROMPT
     assert "needs_clarification" in QUERY_UNDERSTANDING_PROMPT
     assert "standard statutory exceptions or conditions" in QUERY_UNDERSTANDING_PROMPT
+    assert "standard textbook or scenario questions" in QUERY_UNDERSTANDING_PROMPT
     assert "speculative business-profile questions" in QUERY_UNDERSTANDING_PROMPT
+    assert "Example F:" in QUERY_UNDERSTANDING_PROMPT
     assert "search_queries" in QUERY_UNDERSTANDING_PROMPT
     assert "time_range" in QUERY_UNDERSTANDING_PROMPT
 
@@ -49,6 +52,10 @@ def test_unified_gst_legal_reasoning_prompt_structure():
 
     assert "Section 9(1) vs 15(5)" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "183/15/2022" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[APPLICABLE]" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[NOT APPLICABLE]" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "OPERATIVE TEXT VS AMENDMENT FOOTNOTES" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "{advisory}" in VERIFY_ANSWER_PROMPT
     assert FINAL_ANSWER_MEMORANDUM_PROMPT == UNIFIED_GST_LEGAL_REASONING_PROMPT
 
 

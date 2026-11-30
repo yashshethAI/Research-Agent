@@ -17,9 +17,10 @@ _STOPWORDS = {
 }
 
 _OPERATIVE_CUES = (
-    "held that", "clarified", "provided that", "substituted", "inserted",
-    "omitted", "w.e.f.", "effective from", "not entitled", "entitled to",
-    "liable to", "exempt from", "reverse charge", "time limit", "retrospective",
+    "held that", "clarified", "provided that", "notwithstanding",
+    "w.e.f.", "effective from", "not entitled", "entitled to",
+    "liable to", "exempt from", "reverse charge", "time limit",
+    "retrospective", "sub-section", "explanation", "thirtieth day",
 )
 
 _BOILERPLATE_CUES = (
@@ -33,6 +34,51 @@ _CITATION_RE = re.compile(
     r"(?:Section|Sec\.?|Rule|Notification\s+No\.?|Circular\s+No\.?)\s*[\dA-Za-z()/\-]+",
     re.IGNORECASE,
 )
+_FOOTNOTE_LINE_RE = re.compile(
+    r"(?:^|\n)\s*\d+\.\s+(?:Inserted|Substituted|Omitted|Renumbered)\b",
+    re.IGNORECASE,
+)
+_HISTORICAL_QUERY_RE = re.compile(
+    r"\b(?:before\s+amendment|prior\s+to|historical|old\s+provision|erstwhile|history)\b",
+    re.IGNORECASE,
+)
+_CONTINUATION_END_RE = re.compile(
+    r"(?:reproduced\s+below|namely\s*[:,-]|following\s*[:,-]|as\s+under)\s*[-:]*$",
+    re.IGNORECASE,
+)
+_THRESHOLD_QUERY_RE = re.compile(
+    r"\b(?:crore|lakh|threshold|turnover|limit|rate|exempt(?:ion)?)\b|\b(?:₹|rs\.?)\s*\d+",
+    re.IGNORECASE,
+)
+_DELEGATING_RULE_RE = re.compile(
+    r"such\s+class\s+of\s+(?:registered\s+)?persons\s+as\s+may\s+be\s+notified",
+    re.IGNORECASE,
+)
+_CONCRETE_THRESHOLD_RE = re.compile(
+    r"(?:\b\d+(?:\.\d+)?\s*(?:crore|lakh|%|percent)\b|notification\s+no\.?\s*\d+/\d{4}|thirtieth\s+day\s+of\s+november|30th\s+november)",
+    re.IGNORECASE,
+)
+
+_GST_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "e-invoicing": ("irn", "invoice reference number", "rule 48(4)", "notification", "threshold", "crore"),
+    "einvoicing": ("irn", "invoice reference number", "rule 48(4)", "notification", "threshold", "crore"),
+    "e-invoice": ("irn", "invoice reference number", "rule 48(4)", "notification", "threshold", "crore"),
+    "itc": ("input", "tax", "credit"),
+    "rcm": ("reverse", "charge"),
+    "zero-rated": ("export", "sez", "lut", "section 16"),
+    "16(4)": ("november", "thirtieth", "16(5)", "16(6)"),
+}
+
+
+def _citation_matches_text(cit: str, text_l: str) -> bool:
+    """Matches exact citation or split CBIC heading+subclause (e.g. 'Rule 48 ... (4)')."""
+    if cit in text_l:
+        return True
+    base_match = re.match(r"^([a-z.\s]+\d+[a-z]?)\((\d+[a-z]?)\)", cit)
+    if base_match:
+        base, sub = base_match.group(1).strip(), f"({base_match.group(2)})"
+        return base in text_l and sub in text_l
+    return False
 
 
 def _tokenize(text: str) -> list[str]:
@@ -40,11 +86,18 @@ def _tokenize(text: str) -> list[str]:
 
 
 def _extract_query_keywords(query: str, extra_terms: list[str] | None = None) -> tuple[list[str], list[str]]:
-    """Returns (keywords, exact_citation_phrases) extracted from query and plan terms."""
+    """Returns (keywords, exact_citation_phrases) extracted from query and plan terms, with GST domain synonyms."""
     combined = f"{query} {' '.join(extra_terms or [])}"
     citations = [c.strip().lower() for c in _CITATION_RE.findall(combined)]
     raw_tokens = _tokenize(combined)
-    keywords = [t for t in dict.fromkeys(raw_tokens) if t not in _STOPWORDS]
+    expanded: list[str] = []
+    for tok in raw_tokens:
+        expanded.append(tok)
+        for syn_key, syn_vals in _GST_SYNONYMS.items():
+            if syn_key in tok:
+                for sv in syn_vals:
+                    expanded.extend(_tokenize(sv))
+    keywords = [t for t in dict.fromkeys(expanded) if t not in _STOPWORDS]
     return keywords, list(dict.fromkeys(citations))
 
 
@@ -303,13 +356,30 @@ def _split_into_chunks(text: str, chunk_size: int = 650) -> list[str]:
     return chunks
 
 
+def _clip_to_sentence_boundary(text: str, max_chars: int) -> str:
+    """Clips text within max_chars, snapping to a newline or sentence boundary when possible."""
+    clean = (text or "").strip()
+    if len(clean) <= max_chars:
+        return clean
+    window = clean[:max_chars]
+    floor = int(max_chars * 0.72)
+    best_cut = -1
+    for marker in ("\n", ". ", "; "):
+        pos = window.rfind(marker, floor)
+        if pos > best_cut:
+            best_cut = pos + (1 if marker == ". " else 0)
+    if best_cut > floor:
+        return window[:best_cut].strip()
+    return window.strip()
+
+
 def extract_relevant_passages(
     text: str,
     query: str,
     target_terms: list[str] | None = None,
     max_total_chars: int = 1500,
 ) -> str:
-    """Selects header + top BM25/IDF-weighted query-relevant passages in reading order."""
+    """Selects header + top BM25/IDF-weighted operative passages in reading order."""
     clean_text = (text or "").strip()
     if not clean_text:
         return ""
@@ -318,9 +388,10 @@ def extract_relevant_passages(
 
     chunks = _split_into_chunks(clean_text, chunk_size=650)
     if not chunks:
-        return clean_text[:max_total_chars].strip()
+        return _clip_to_sentence_boundary(clean_text, max_total_chars)
 
     keywords, citations = _extract_query_keywords(query, target_terms)
+    wants_history = bool(_HISTORICAL_QUERY_RE.search(query or ""))
     num_chunks = len(chunks)
 
     # Compute document frequency across chunks for BM25/IDF weighting
@@ -353,26 +424,48 @@ def extract_relevant_passages(
         cue_bonus = sum(0.8 for cue in _OPERATIVE_CUES if cue in ch_lower)
         boilerplate_penalty = sum(1.5 for bp in _BOILERPLATE_CUES if bp in ch_lower)
 
-        total = bm25 + cit_score + cue_bonus - boilerplate_penalty
+        # Demote CBIC bare-act amendment-history footnotes unless historical wording is requested
+        footnote_penalty = 0.0
+        if not wants_history:
+            footnote_hits = len(_FOOTNOTE_LINE_RE.findall(ch))
+            if footnote_hits > 0:
+                has_subclause = bool(re.search(r"^\s*\(\d+[a-z]?\)", ch, re.MULTILINE))
+                footnote_penalty = min(3.5, footnote_hits * (1.0 if has_subclause else 1.8))
+
+        total = bm25 + cit_score + cue_bonus - boilerplate_penalty - footnote_penalty
         scored_chunks.append((total, idx))
 
     # Reserve short opening header (~200 chars) if not already in top chunks
     opening_header = chunks[0][:200].strip()
     positive_chunks = [(score, idx) for score, idx in scored_chunks if score > 0]
     if not positive_chunks:
-        return clean_text[:max_total_chars].strip()
+        return _clip_to_sentence_boundary(clean_text, max_total_chars)
 
     positive_chunks.sort(key=lambda x: x[0], reverse=True)
     selected_indices: list[int] = []
     budget_used = 0 if positive_chunks[0][1] == 0 else len(opening_header) + 6
 
     for _, idx in positive_chunks:
+        if idx in selected_indices:
+            continue
         chunk_len = len(chunks[idx])
         if selected_indices and budget_used + chunk_len + 6 > max_total_chars:
             continue
         selected_indices.append(idx)
         budget_used += chunk_len + 6
-        if len(selected_indices) >= 3 or budget_used >= max_total_chars:
+
+        # Pull immediate next chunk when a selected chunk introduces a reproduced clause
+        if (
+            _CONTINUATION_END_RE.search(chunks[idx].strip())
+            and idx + 1 < num_chunks
+            and (idx + 1) not in selected_indices
+            and len(selected_indices) < 4
+            and budget_used + len(chunks[idx + 1]) + 6 <= max_total_chars
+        ):
+            selected_indices.append(idx + 1)
+            budget_used += len(chunks[idx + 1]) + 6
+
+        if len(selected_indices) >= 4 or budget_used >= max_total_chars:
             break
 
     selected_indices.sort()
@@ -383,7 +476,28 @@ def extract_relevant_passages(
         parts.append(chunks[idx])
 
     assembled = "\n...\n".join(parts).strip()
-    return assembled[:max_total_chars].strip()
+    return _clip_to_sentence_boundary(assembled, max_total_chars)
+
+
+def _canonical_statutory_key(url: str, title: str, text: str) -> str:
+    """Identifies mirrored CBIC/IndiaCode views of the exact same Section or Rule."""
+    host = (urlparse(url or "").hostname or "").lower()
+    if "cbic.gov.in" not in host and "indiacode.nic.in" not in host:
+        return ""
+    # Strip portal breadcrumb lines like '>> GST Rules' or 'View Complete Rule:'
+    body = re.sub(
+        r"^(?:>>.*|central goods and services.*|view complete (?:rule|act):.*)$",
+        "",
+        (text or "")[:600],
+        flags=re.IGNORECASE | re.MULTILINE,
+    ).strip()
+    head_match = re.match(r"^\*?(Section|Rule)\s+(\d+[A-Za-z]?)\b", body, flags=re.IGNORECASE)
+    if head_match:
+        return f"statute:{head_match.group(1).lower()}:{head_match.group(2).lower()}"
+    title_match = re.match(r"^\s*(Section|Rule)\s+(\d+[A-Za-z]?)\b", (title or "").strip(), flags=re.IGNORECASE)
+    if title_match:
+        return f"statute:{title_match.group(1).lower()}:{title_match.group(2).lower()}"
+    return ""
 
 
 def _detect_legal_references(text: str) -> str:
@@ -426,8 +540,9 @@ def compile_relevant_evidence(
     tier: str = "official",
     start_index: int = 1,
     max_excerpt_chars: int = 2200,
+    existing_evidence: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compiles structured, query-relevant evidence records with truthful tier & verification flags."""
+    """Compiles structured, query-relevant evidence records with canonical keys and truthful flags."""
     plan = research_plan or {}
     target_terms = [
         *(plan.get("target_sections") or []),
@@ -435,17 +550,26 @@ def compile_relevant_evidence(
         *(plan.get("target_acts") or []),
     ]
 
+    # Prefer direct static HTML/PDF over SPA explore wrappers when both represent the same statute
+    ordered_docs = sorted(
+        parsed_docs,
+        key=lambda d: 1 if "content-page/explore-" in (d.get("url") or "").lower() else 0,
+    )
+
     records: list[dict[str, Any]] = []
-    for offset, doc in enumerate(parsed_docs):
+    for offset, doc in enumerate(ordered_docs):
         idx = start_index + offset
         url = doc.get("url") or ""
+        full_text = doc.get("text") or ""
+        doc_hash = doc.get("sha256_hash") or ""
+        canonical_key = _canonical_statutory_key(url, doc.get("title") or "", full_text)
+
         domain = (urlparse(url).hostname or "").lower()
         doc_tier = doc.get("source_tier") or tier
         _, _, authority = settings.get_domain_authority_info(domain)
         if doc_tier == "unverified_fallback":
             authority = f"Open Web Fallback ({domain or 'web'}) [Unverified]"
 
-        full_text = doc.get("text") or ""
         fetch_status = doc.get("fetch_status") or "fetched"
         excerpt = extract_relevant_passages(
             full_text,
@@ -468,7 +592,8 @@ def compile_relevant_evidence(
             "section_or_rule": legal_ref,
             "excerpt": excerpt,
             "document_date": doc_date,
-            "sha256_hash": doc.get("sha256_hash") or "",
+            "sha256_hash": doc_hash,
+            "canonical_key": canonical_key,
             "verified": is_verified,
         })
 
@@ -503,17 +628,45 @@ def is_evidence_sufficient(
     query_wants_customs = any(k in (query or "").lower() for k in ("customs", "sez", "icegate", "dgft", "import", "export"))
 
     relevant_count = 0
+    seen_unique_keys: set[str] = set()
+    has_delegating_only = False
+    has_concrete_threshold = False
+
     for rec in usable:
         text_l = f"{rec.get('title', '')} {rec.get('excerpt', '')}".lower()
         if not query_wants_customs and "customs act" in text_l and "cgst" not in text_l and "igst" not in text_l:
             continue
         kw_matches = sum(1 for kw in specific_keywords if kw in text_l)
-        cit_matches = sum(1 for cit in citations if cit in text_l)
+        cit_matches = sum(1 for cit in citations if _citation_matches_text(cit, text_l))
         if cit_matches >= 1 or kw_matches >= min(2, max(1, len(specific_keywords))):
-            relevant_count += 1
+            dedup_key = (
+                rec.get("canonical_key")
+                or _canonical_statutory_key(rec.get("url", ""), rec.get("title", ""), rec.get("excerpt", ""))
+                or rec.get("sha256_hash")
+                or rec.get("url")
+                or rec.get("source_id")
+            )
+            if dedup_key not in seen_unique_keys:
+                seen_unique_keys.add(dedup_key)
+                relevant_count += 1
+            if _DELEGATING_RULE_RE.search(text_l):
+                has_delegating_only = True
+            if _CONCRETE_THRESHOLD_RE.search(text_l):
+                has_concrete_threshold = True
+
+    # If the user asked about a threshold/turnover/rate and official text only delegates to notifications
+    if (
+        _THRESHOLD_QUERY_RE.search(query or "")
+        and has_delegating_only
+        and not has_concrete_threshold
+    ):
+        return False, (
+            "Retrieved rule/section delegates thresholds to Government notifications not yet matched; "
+            "continuing retrieval."
+        )
 
     if relevant_count >= threshold:
-        return True, f"Found {relevant_count} relevant full-text sources."
+        return True, f"Found {relevant_count} relevant unique full-text sources."
     if relevant_count >= 1 and any(e.get("source_tier") == "official" for e in usable):
         # Single strong official match with clear citation hit is often enough if threshold=1,
         # otherwise escalate once to check secondary sources when threshold >= 2.
@@ -521,6 +674,6 @@ def is_evidence_sufficient(
             return True, "Found authoritative official statutory match."
 
     return False, (
-        f"Only {relevant_count} relevant full-text source(s) matched (need {threshold}); "
+        f"Only {relevant_count} relevant unique full-text source(s) matched (need {threshold}); "
         "escalating to fallback tier."
     )

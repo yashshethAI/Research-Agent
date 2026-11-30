@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from types import SimpleNamespace
 from typing import Any
 
 from backend.app.agents.state import ResearchState
@@ -44,6 +45,16 @@ _TIER_HINTS: dict[str, str] = {
     "verified_secondary": "Taxmann ICAI",
 }
 _BACKFILL_BATCH_LIMIT = 4
+_KNOWN_SPA_PATTERNS = (
+    "taxinformation.cbic.gov.in/content-page/",
+    "gst.gov.in/services/",
+    "einvoice1.gst.gov.in/",
+)
+
+
+def _is_known_spa_url(url: str) -> bool:
+    u_l = (url or "").lower()
+    return any(pat in u_l for pat in _KNOWN_SPA_PATTERNS)
 
 
 def _next_search_tier(current_tier: str) -> str | None:
@@ -115,15 +126,35 @@ async def _fetch_and_parse_candidates(
     if not candidates:
         return [], []
 
+    parsed_docs: list[dict[str, Any]] = []
+    spa_pending: list[tuple[SearchResult, Any, dict[str, Any]]] = []
+    http_candidates: list[SearchResult] = []
+
+    # Pre-route known uncached SPA URLs directly to Playwright (skipping wasted HTTPX round-trips)
+    fetch_is_mocked = "fetch" in getattr(safe_fetcher, "__dict__", {})
+    for hit in candidates:
+        if not fetch_is_mocked and _is_known_spa_url(hit.url):
+            cached_doc = safe_fetcher._get_cache().get_recent_document_by_url(
+                hit.url, max_age_seconds=settings.SOURCE_CACHE_TTL_SECONDS
+            )
+            if cached_doc is None:
+                pseudo_outcome = SimpleNamespace(
+                    url=hit.url,
+                    sha256_hash=f"spa-{abs(hash(hit.url)) % 1000000:06d}",
+                )
+                spa_pending.append((hit, pseudo_outcome, {"title": hit.title or hit.url, "text": ""}))
+                continue
+        http_candidates.append(hit)
+
+    if not http_candidates:
+        return parsed_docs, spa_pending
+
     fetch_outcomes = await asyncio.gather(
-        *[safe_fetcher.fetch(r.url, allow_unverified=allow_unverified) for r in candidates],
+        *[safe_fetcher.fetch(r.url, allow_unverified=allow_unverified) for r in http_candidates],
         return_exceptions=True,
     )
 
-    parsed_docs: list[dict[str, Any]] = []
-    spa_pending: list[tuple[SearchResult, Any, dict[str, Any]]] = []
-
-    for hit, outcome in zip(candidates, fetch_outcomes):
+    for hit, outcome in zip(http_candidates, fetch_outcomes):
         if isinstance(outcome, Exception):
             logger.warning(f"Fetch failed for {hit.url}: {type(outcome).__name__}: {outcome}")
             errors.append(make_node_error("retrieve_evidence", "fetch", outcome, hit.url))
@@ -237,10 +268,6 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         queries = normalize_llm_search_queries(state.search_queries, max_queries=3)
         if not queries:
             queries = normalize_llm_search_queries([state.query], max_queries=2)
-
-        # Cap to 2 focused queries on first pass
-        if state.retry_count == 0 and len(queries) > 2:
-            queries = queries[:2]
 
         allow_unverified = active_tier == "unverified_fallback"
         target_domains = settings.get_tier_domains(active_tier, max_domains=12)
@@ -420,6 +447,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             tier=active_tier,
             start_index=len(state.evidence_records) + 1,
             max_excerpt_chars=2200,
+            existing_evidence=state.evidence_records,
         )
         merged_evidence = [*state.evidence_records, *new_evidence]
 

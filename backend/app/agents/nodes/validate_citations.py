@@ -13,11 +13,24 @@ logger = logging.getLogger(__name__)
 
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _MD_MULTI_SRC_LINK_RE = re.compile(r"\[([^\]]+)\]\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})+)\)", re.IGNORECASE)
+_VERDICT_TAG_CHOICES = (
+    r"PERMITTED|NOT PERMITTED|PERMITTED SUBJECT TO CONDITIONS|"
+    r"APPLICABLE|NOT APPLICABLE|APPLICABLE SUBJECT TO CONDITIONS|"
+    r"FURTHER VERIFICATION REQUIRED"
+)
 _VERDICT_PAREN_TAG_RE = re.compile(
-    r"^(\*\*(?:Yes|No|Conditional[^*]*|Further Verification Required)\*\*)\s*\(\[(PERMITTED|NOT PERMITTED|PERMITTED SUBJECT TO CONDITIONS|FURTHER VERIFICATION REQUIRED)\]\)",
+    rf"^(\*\*(?:Yes|No|Conditional[^*]*|Further Verification Required)\*\*)\s*\(\[({_VERDICT_TAG_CHOICES})\]\)",
+    re.MULTILINE,
+)
+_VERDICT_LINE_RE = re.compile(
+    rf"^\*\*(?:Yes|No|Conditional[^*]*|Further Verification Required)\*\*\s*\[({_VERDICT_TAG_CHOICES})\]",
     re.MULTILINE,
 )
 _SRC_REF_RE = re.compile(r"^(?:#|https?://)?(SRC-\d{3})$", re.IGNORECASE)
+_LABEL_SRC_GROUP_RE = re.compile(
+    r"\[([^\]\n]+?),\s*(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!\()",
+    re.IGNORECASE,
+)
 _BARE_SRC_GROUP_RE = re.compile(r"(?<!\[)\[(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!\()", re.IGNORECASE)
 _PAREN_SRC_GROUP_RE = re.compile(r"(?<!\])\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\)", re.IGNORECASE)
 _NOTIF_CITE_RE = re.compile(r"Notification\s+No\.?\s*(\d+/\d{4})", re.IGNORECASE)
@@ -129,6 +142,27 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
         audited_report = _MD_LINK_RE.sub(_audit_md_link, audited_report)
         audited_report = _VERDICT_PAREN_TAG_RE.sub(r"\1 [\2]", audited_report)
 
+        # Pass 1b: Convert [Section 17(5)(a), SRC-001] or [Label, SRC-001, SRC-002] into clickable links
+        def _resolve_label_src_match(match: re.Match[str]) -> str:
+            nonlocal links_resolved, links_stripped
+            label = match.group(1).strip()
+            raw_group = match.group(2).strip()
+            if re.match(r"^SRC-\d{3}$", label, re.IGNORECASE):
+                return _resolve_src_list(f"{label}, {raw_group}")
+            tokens_list = [t.strip().upper() for t in raw_group.split(",") if t.strip()]
+            if len(tokens_list) == 1:
+                src_id = tokens_list[0]
+                rec = by_id.get(src_id)
+                if rec and rec.get("url"):
+                    links_resolved += 1
+                    return f"[{label}]({rec['url']})"
+                links_stripped += 1
+                unverified_claims.append(f"Unresolved source reference: {src_id}")
+                return f"{label} *(source reference unverified)*"
+            return f"{label} ({_resolve_src_list(raw_group)})"
+
+        audited_report = _LABEL_SRC_GROUP_RE.sub(_resolve_label_src_match, audited_report)
+
         # Pass 2: Convert bare [SRC-008] / [SRC-003, SRC-007] into clickable links
         audited_report = _BARE_SRC_GROUP_RE.sub(
             lambda m: _resolve_src_list(m.group(1)),
@@ -140,6 +174,21 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             lambda m: f"({_resolve_src_list(m.group(1))})",
             audited_report,
         )
+
+        # Verdict-reasoning structural consistency check
+        verdict_match = _VERDICT_LINE_RE.search(audited_report)
+        if verdict_match:
+            verdict_tag = verdict_match.group(1).strip().upper()
+            has_why_yes = bool(re.search(r"\*\*Why Yes\*\*", audited_report))
+            has_why_no = bool(re.search(r"\*\*Why No\b", audited_report))
+            if verdict_tag in ("NOT PERMITTED", "NOT APPLICABLE") and has_why_yes and not has_why_no:
+                unverified_claims.append(
+                    f"Verdict-Reasoning Mismatch: Verdict says [{verdict_tag}] but body contains only 'Why Yes' reasoning."
+                )
+            elif verdict_tag in ("PERMITTED", "APPLICABLE") and has_why_no and not has_why_yes:
+                unverified_claims.append(
+                    f"Verdict-Reasoning Mismatch: Verdict says [{verdict_tag}] but body contains only 'Why No' reasoning."
+                )
 
         # Dynamically check cited Notification & Circular numbers against retrieved evidence corpus
         for num in dict.fromkeys(_NOTIF_CITE_RE.findall(audited_report)):
@@ -186,6 +235,46 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             for e in evidence_records
         ]
 
+        # Compute deduplicated confidence score (0-100)
+        seen_unique: set[str] = set()
+        unique_official = 0
+        unique_secondary = 0
+        fully_fetched = 0
+        for e in evidence_records:
+            dedup_key = e.get("canonical_key") or (
+                e.get("sha256_hash")
+                if e.get("sha256_hash") and not str(e.get("sha256_hash")).startswith("snippet-")
+                else e.get("url") or e.get("source_id")
+            )
+            if e.get("fetch_status") == "fetched":
+                fully_fetched += 1
+            if dedup_key and dedup_key in seen_unique:
+                continue
+            if dedup_key:
+                seen_unique.add(dedup_key)
+            if e.get("source_tier") == "official":
+                unique_official += 1
+            elif e.get("source_tier") == "verified_secondary":
+                unique_secondary += 1
+
+        verify_status = (state.verification_result or {}).get("status", "")
+        verify_penalty = 20 if verify_status == "FAIL" else (5 if verify_status == "WARN" else 0)
+        score_components = {
+            "unique_official_sources": unique_official,
+            "unique_secondary_sources": unique_secondary,
+            "fully_fetched": fully_fetched,
+            "unverified_claims": len(unverified_claims),
+            "links_stripped": links_stripped,
+            "verification_status": verify_status or "NOT_RUN",
+        }
+        raw_score = (
+            min(100, (unique_official * 30) + (unique_secondary * 15) + (min(fully_fetched, 4) * 8))
+            - (len(unverified_claims) * 10)
+            - (links_stripped * 5)
+            - verify_penalty
+        )
+        confidence_score = max(0, min(100, raw_score))
+
         validation_result = {
             "verified_citations": verified_citations,
             "unverified_claims": unverified_claims,
@@ -193,8 +282,10 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             "tiers_used": tiers_used,
             "links_resolved": links_resolved,
             "links_stripped": links_stripped,
+            "confidence_score": confidence_score,
+            "score_components": score_components,
             "validation_status": (
-                "Passed" if verified_citations and not unverified_claims
+                "Passed" if verified_citations and not unverified_claims and verify_status != "FAIL"
                 else ("Passed with Warnings" if verified_citations else "Unverified / Baseline Analysis")
             ),
         }
