@@ -25,12 +25,13 @@ JSON KEYS (keep flat and exact):
 - "needs_clarification": boolean.
   * NEVER ask the user what the law, effective date, or statutory amendment says—researching the law is YOUR job.
   * NEVER set true for general statutory/legal-position questions (e.g. "What is the legal position on Section 16(4)...?") or if Conversation Context already shows a prior clarification prompt.
-  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
+  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, taxable vs. exempt outward supplies, Section 17(5) plant-and-machinery exclusions, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
+  * NEVER set true for standard textbook or scenario questions (e.g., "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?")—answer directly with the eligible amount/rule and list the statutory conditions.
   * NEVER invent speculative business-profile questions (e.g. manufacturer vs. wholesaler vs. retailer, or goods vs. services) unless the governing legal test actually turns on that distinction.
-  * Set true ONLY when an unstated client-specific fact fundamentally flips the primary outcome AND cannot be answered cleanly via standard conditions (e.g. passenger car vs. commercial goods transport truck under Section 17(5), or unknown GSTR-3B filing date for time-barred ITC).
+  * Set true ONLY when no useful conditional answer can be given because an unstated client-specific fact fundamentally flips the outcome (e.g. unknown GSTR-3B filing date for time-barred ITC, or vague "Can my client claim ITC on motor vehicle repair and insurance expenses?" without vehicle type).
 - "clarification_question": concise 1-2 bullet follow-up questions if needs_clarification is true, else "".
 - "missing_facts": list of missing client facts if needs_clarification is true, else [].
-- "search_queries": 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance") and target specific CGST Rules or Notifications when procedural restrictions apply (e.g. "Rule 59(6) CGST Rules GSTR-1 blocked GSTR-3B", "Section 44 GSTR-9 exemption 2 crore notification").
+- "search_queries": [] if needs_clarification is true; otherwise 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance") and target specific CGST Rules or Notifications when procedural restrictions apply (e.g. "Rule 59(6) CGST Rules GSTR-1 blocked GSTR-3B", "Section 44 GSTR-9 exemption 2 crore notification").
 - "time_range": set "year" ONLY if the user explicitly asks for latest/recent updates or news (e.g. "latest updates in GST..."). Keep null for statutory provisions or historical FY questions.
 
 CLARIFICATION EXAMPLES:
@@ -39,6 +40,7 @@ CLARIFICATION EXAMPLES:
 - Example C: "A company has aggregate annual turnover of ₹7 crore in a previous financial year. Is e-invoicing applicable?" -> needs_clarification: false (answer directly with the turnover applicability rule and state standard exempt categories and B2B/export scope as conditions).
 - Example D: "Invoice is missing from GSTR-2B despite tax invoice, receipt of goods, and payment. Can we claim ITC?" -> needs_clarification: false (answer directly under Section 16(2)(aa) and Rule 36(4) and state supplier-amendment conditions).
 - Example E: "Incorrect GSTIN was reported in GSTR-1. How can it be corrected?" -> needs_clarification: false (explain current-period GSTR-1A vs. subsequent-period GSTR-1 amendment directly).
+- Example F: "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?" -> needs_clarification: false (answer directly with ₹1,80,000 conditional eligibility under Section 16(1)/(2) and state taxable-supply and Section 17(5) exclusions as conditions).
 
 Active Conversation Context:
 {context}

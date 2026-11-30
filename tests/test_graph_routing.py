@@ -566,3 +566,89 @@ async def test_understand_query_injects_sections_and_widens_followup_context(mon
     )
     assert any("Rule 48(4)" in q for q in thresh_out["search_queries"])
     assert any("notification" in q.lower() for q in thresh_out["search_queries"])
+
+
+@pytest.mark.asyncio
+async def test_understand_query_resets_clarification_on_unrelated_new_question(monkeypatch):
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+    captured_prompts: list[str] = []
+
+    class _TopicSwitchLLM:
+        async def ainvoke(self, messages):
+            captured_prompts.append(messages[1].content)
+            return SimpleNamespace(
+                content=(
+                    '{"gst_topics": ["Interest & Penalty", "Section 50"], "financial_year": "FY 2026-27", '
+                    '"taxpayer_type": "Regular Registered Taxable Person", '
+                    '"target_sections": ["Section 50", "Section 74"], "needs_clarification": false, '
+                    '"clarification_question": "", "missing_facts": [], '
+                    '"search_queries": ["GST collected not deposited Section 50 74 consequences"], "time_range": null}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _TopicSwitchLLM())
+
+    history = [
+        {"role": "user", "content": "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?", "metadata": {}},
+        {
+            "role": "assistant",
+            "content": "### Clarification Needed Before Final GST Advisory\n\n- Is the machinery used for taxable or exempt supplies?",
+            "metadata": {"needs_clarification": True},
+        },
+    ]
+    state = ResearchState(
+        query="A taxpayer collects ₹1 lakh GST but does not deposit it with the government. What are the consequences?",
+        messages=history,
+    )
+    out = await understand_query_node(state)
+    # Must NOT merge unrelated machinery query even though both mention 'lakh'
+    assert "machinery" not in out["extracted_facts"]["effective_query"].lower()
+    active_ctx_section = captured_prompts[0].split("Active Conversation Context:")[1]
+    assert "machinery" not in active_ctx_section.lower()
+    assert "new independent gst topic" in active_ctx_section.lower()
+    assert "collects ₹1 lakh GST" in out["extracted_facts"]["effective_query"]
+
+
+@pytest.mark.asyncio
+async def test_understand_query_handles_empty_clarification_question_and_skips_queries(monkeypatch):
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    # Case 1: needs_clarification=true with empty question but missing_facts -> synthesizes prompt & skips search queries
+    class _MissingFactsOnlyLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"gst_topics": ["Input Tax Credit"], "financial_year": "FY 2019-20", '
+                    '"taxpayer_type": "Regular Registered Taxable Person", '
+                    '"target_sections": ["Section 16(4)"], "needs_clarification": true, '
+                    '"clarification_question": "", "missing_facts": ["GSTR-3B filing date"], '
+                    '"search_queries": ["unused query"], "time_range": null}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _MissingFactsOnlyLLM())
+    out1 = await understand_query_node(ResearchState(query="Is FY 2019-20 ITC valid?"))
+    assert out1["needs_clarification"] is True
+    assert "GSTR-3B filing date" in (out1["clarification_prompt"] or "")
+    assert out1["search_queries"] == []
+
+    # Case 2: needs_clarification=true with empty question AND empty missing_facts -> falls back to retrieval
+    class _EmptyClarifyLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"gst_topics": ["Input Tax Credit"], "financial_year": "FY 2019-20", '
+                    '"taxpayer_type": "Regular Registered Taxable Person", '
+                    '"target_sections": ["Section 16(4)"], "needs_clarification": true, '
+                    '"clarification_question": "", "missing_facts": [], '
+                    '"search_queries": ["Section 16(4) ITC time limit"], "time_range": null}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _EmptyClarifyLLM())
+    out2 = await understand_query_node(ResearchState(query="What is Section 16(4) time limit?"))
+    assert out2["needs_clarification"] is False
+    assert out2["clarification_prompt"] is None
+    assert len(out2["search_queries"]) >= 1

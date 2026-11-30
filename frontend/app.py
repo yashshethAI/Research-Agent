@@ -162,7 +162,12 @@ for idx, msg in enumerate(st.session_state.messages):
                 verification_status=metadata.get("verification_status"),
             )
 
-        if role == "assistant" and content and not content.startswith("Error"):
+        if (
+            role == "assistant"
+            and content
+            and not content.startswith("Error")
+            and not metadata.get("needs_clarification")
+        ):
             st.download_button(
                 label="📥 Download Legal Advisory (.md)",
                 data=content,

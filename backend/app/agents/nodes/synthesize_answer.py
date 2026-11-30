@@ -99,6 +99,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 "To give you an accurate answer under the right statutory provision, please confirm:\n\n"
                 f"{state.clarification_prompt}\n"
                 + (f"\n**Missing details identified:**\n{missing_block}\n" if missing_block else "")
+                + "\n*Reply with these details to get a tailored advisory, or ask a new GST question directly to start a fresh topic.*"
             ).strip()
             dur = int((time.perf_counter() - t0) * 1000)
             trace.append(make_trace_entry("synthesize_answer", state.search_tier, "clarification", dur))
