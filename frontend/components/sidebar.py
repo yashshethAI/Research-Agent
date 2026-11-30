@@ -13,7 +13,7 @@ def render_sidebar(
     on_new_chat: Callable[[], None],
     on_select_conv: Callable[[str], None],
     on_delete_conv: Callable[[str], None],
-) -> str:
+) -> None:
     """Renders the professional CA firm sidebar."""
     with st.sidebar:
         st.markdown("### ⚖️ GST Practice Copilot")
@@ -21,18 +21,6 @@ def render_sidebar(
 
         if st.button("➕ New Legal Query", use_container_width=True, type="primary"):
             on_new_chat()
-
-        st.divider()
-
-        # Role / Mode Selection
-        st.markdown("#### 👤 Advisory Persona")
-        roles = ["Professional", "Intern / Article Assistant", "Partner / Counsel"]
-        selected_role = st.selectbox(
-            "Select Practice Mode",
-            options=roles,
-            index=0,
-            help="Adapts checklist priority, depth of portal procedure, and procedural emphasis in the final memorandum.",
-        )
 
         st.divider()
 
@@ -97,5 +85,3 @@ def render_sidebar(
                 with col_del:
                     if st.button("🗑️", key=f"del_{cid}", help="Delete this session"):
                         on_delete_conv(cid)
-
-        return selected_role

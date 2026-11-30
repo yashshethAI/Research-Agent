@@ -18,3 +18,8 @@
 ## Dynamic Query Planning & Grounding Invariants
 6. **No Static Query Templates or Blanket Recency Filters**: Generate search queries dynamically from extracted legal intent and persisted conversation history. Never apply `time_range="year"` based on generic keywords like `"amendment"` or `"current"`.
 7. **Query-Aware Passage Extraction & Small-Model (<26B) Grounding**: Rerank search results by authority tier and relevance before fetching, select query-relevant passages instead of head truncation (`text[:1500]`), keep LLM context capped and free of `<think>` leakage, and resolve/audit `[Label](SRC-XXX)` links and citations post-generation dynamically.
+
+## Outage, Rate-Limit & Fetch Resilience
+8. **Fail Fast on Search Service Outage**: Distinguish unreachable SearXNG (`SearchServiceUnavailableError`) from empty results; never escalate across Tier 2/3 when the search service itself is offline.
+9. **Compliant Engine Rotation (No CAPTCHA Bypass)**: Never attempt to solve or bypass upstream CAPTCHAs or WAF challenges. When primary `SEARXNG_ENGINES` hit rate limits/CAPTCHAs, place them in cooldown and rotate to configured `SEARXNG_FALLBACK_ENGINES` (e.g., `duckduckgo,startpage;brave,mojeek`), backed by persistent search/URL TTL caching to reduce burst rate.
+10. **Strict TLS Apex Recovery & Bot-Gate Filtering**: On SSL hostname mismatch for an allowlisted `www.<domain>` URL, retry the allowlisted apex `<domain>` with full TLS verification (`verify=True`) rather than weakening TLS; detect WAF/CAPTCHA interstitials before Playwright rendering and backfill from remaining ranked hits.

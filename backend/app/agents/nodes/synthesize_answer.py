@@ -22,8 +22,8 @@ from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory
 
 logger = logging.getLogger(__name__)
 
-_MAX_PROMPT_EXCERPT_CHARS = 1200
-_MAX_PROMPT_EVIDENCE_TOTAL_CHARS = 5500
+_MAX_PROMPT_EXCERPT_CHARS = 1600
+_MAX_PROMPT_EVIDENCE_TOTAL_CHARS = 6800
 
 
 def _prioritize_evidence_for_llm(evidence: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
@@ -182,7 +182,6 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             query=effective_query,
             facts=facts_summary,
             evidence=evidence_str,
-            user_role=state.user_role,
         )
 
         try:

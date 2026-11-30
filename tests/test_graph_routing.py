@@ -156,14 +156,39 @@ async def test_validate_citations_resolves_bare_and_parenthetical_src_refs():
                 "verified": True,
             },
         ],
-        final_report="- Timeline applies (SRC-002).\n- Reply via DRC-01A [SRC-004] or [SRC-002, SRC-004].",
+        final_report="**No** ([NOT PERMITTED])\n- Timeline applies (SRC-002).\n- Reply via DRC-01A [SRC-004], [SRC-002, SRC-004], or [Section 143](SRC-002, SRC-004).",
     )
 
     out = await validate_citations_node(state)
     report = out["final_report"]
+    assert "**No** [NOT PERMITTED]" in report
     assert "([SRC-002](https://gstcouncil.gov.in/cir-185.pdf))" in report
     assert "[SRC-004](https://taxinformation.cbic.gov.in/rule142.html)" in report
-    assert out["citation_validation"]["links_resolved"] == 4
+    assert "Section 143 ([SRC-002](https://gstcouncil.gov.in/cir-185.pdf), [SRC-004](https://taxinformation.cbic.gov.in/rule142.html))" in report
+    assert out["citation_validation"]["links_resolved"] == 6
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_adds_secondary_tier_disclosure_when_official_missing():
+    state = ResearchState(
+        query="Is GSTR-9 mandatory for 1.75 crore turnover?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Taxmann GSTR-9 Guide",
+                "url": "https://www.taxmann.com/post/blog/gstr-9",
+                "authority": "Taxmann",
+                "source_tier": "verified_secondary",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 44",
+                "excerpt": "Annual return threshold guidance.",
+                "verified": True,
+            }
+        ],
+        final_report="**No** [NOT PERMITTED]\n\n**Why No**\n- Exempt under [Section 44](SRC-001).",
+    )
+    out = await validate_citations_node(state)
+    assert "Primary official portals did not return matching extracts" in out["final_report"]
 
 
 @pytest.mark.asyncio

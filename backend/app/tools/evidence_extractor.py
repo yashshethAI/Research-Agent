@@ -221,6 +221,28 @@ def detect_bot_block(html_text: str, extracted_text: str) -> bool:
     return any(marker in combined_l for marker in _BOT_BLOCK_MARKERS)
 
 
+_SOFT_404_MARKERS = (
+    "page not found",
+    "404 not found",
+    "error 404",
+    "404 - file or directory not found",
+    "the page you are looking for cannot be found",
+    "this page could not be found",
+)
+
+
+def detect_error_or_404_page(title: str, extracted_text: str) -> bool:
+    """Detects soft-404 / Page Not Found responses that returned HTTP 200 without substantive legal text."""
+    title_l = (title or "").strip().lower()
+    clean_body = _strip_portal_chrome(extracted_text or "")
+    body_l = clean_body.lower()
+    if any(m in title_l for m in _SOFT_404_MARKERS):
+        return True
+    if len(clean_body) < 1200 and any(m in body_l for m in _SOFT_404_MARKERS):
+        return True
+    return False
+
+
 def detect_spa_shell(html_text: str, extracted_text: str) -> bool:
     """Detects JS-rendered SPA shells or boilerplate-only portal pages lacking substantive content."""
     clean_body = _strip_portal_chrome(extracted_text or "")
