@@ -25,6 +25,10 @@ def test_unified_gst_legal_reasoning_prompt_structure():
     """Verify flexible plain-English bullet instructions, temporal anchors, and SRC-ID linking."""
     assert "clean bullet points" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Do NOT pad answers or force a fixed number of bullets" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Direct Verdict" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Why Yes" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Why No" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Never skip operative legal wordings" in UNIFIED_GST_LEGAL_REASONING_PROMPT
 
     assert "{current_date}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{current_fy}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
