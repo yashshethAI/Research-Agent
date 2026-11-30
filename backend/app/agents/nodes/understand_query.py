@@ -69,10 +69,22 @@ def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
 
     q_clean = re.sub(r"[^\w\s()\-/]", " ", query).strip()
     keywords = " ".join(q_clean.split()[:8])
+    litigation_signals = bool(
+        re.search(
+            r"\b(?:court|tribunal|gstat|cestat|appeal|writ|stay|challenge|ultra\s+vires|validity|precedent)\b",
+            query,
+            re.IGNORECASE,
+        )
+    )
+    third_query = (
+        f"{' '.join(targets[:2]) or keywords} High Court Supreme Court GSTAT GST"
+        if litigation_signals
+        else f"{' '.join(targets[:2]) or keywords} CBIC notification threshold effective date"
+    )
     queries = [
         f"{keywords} CGST IGST statutory provision",
         f"{' '.join(targets[:2]) or keywords} CBIC circular notification",
-        f"{' '.join(targets[:2]) or keywords} High Court Supreme Court GSTAT GST",
+        third_query,
     ]
     time_range = "year" if re.search(r"\b(?:latest|recent|this\s+year|2026)\b", query, re.IGNORECASE) else None
 
@@ -120,11 +132,18 @@ def _extract_active_exchange(messages: list[dict[str, Any]], current_query: str)
         ]
         return "\n".join(lines), effective_query, True
 
-    # New independent question: pass only minimal context if the query looks like a short follow-up
-    if len(current_query.split()) <= 7 and len(messages) >= 2:
-        recent = messages[-2:]
+    # Follow-up question: pass recent exchange context when query is short or uses follow-up phrasing
+    is_short_or_followup = len(current_query.split()) <= 12 or bool(
+        re.match(
+            r"^\s*(?:what\s+if|what\s+about|how\s+about|and\s+(?:if|for|what)|in\s+that\s+case|same\s+for)\b",
+            current_query,
+            re.IGNORECASE,
+        )
+    )
+    if is_short_or_followup and len(messages) >= 2:
+        recent = messages[-4:]
         lines = [
-            f"{(m.get('role') or 'user').upper()}: {(m.get('content') or '').strip().replace(chr(10), ' ')[:250]}"
+            f"{(m.get('role') or 'user').upper()}: {(m.get('content') or '').strip().replace(chr(10), ' ')[:400]}"
             for m in recent
         ]
         return "\n".join(lines), current_query, False
@@ -234,8 +253,17 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
                 continue
             filtered_targets.append(t_clean)
 
-        # Normalize queries deterministically (cap at 3 to prevent SearXNG upstream bursts)
-        clean_queries = normalize_llm_search_queries(parsed_plan.search_queries, max_queries=3)
+        # Normalize queries deterministically (cap at 3) and inject missing target sections/threshold cues
+        raw_queries = list(parsed_plan.search_queries or [])
+        if filtered_targets:
+            primary_target = filtered_targets[0]
+            if raw_queries and not any(primary_target.lower() in q.lower() for q in raw_queries):
+                raw_queries[0] = f"{primary_target} {raw_queries[0]}"
+        if re.search(r"\b(?:crore|lakh|threshold|turnover|limit|e-?invoic)\b", effective_query, re.IGNORECASE):
+            if raw_queries and not any("notification" in q.lower() for q in raw_queries):
+                raw_queries.append(f"{' '.join(filtered_targets[:1]) or 'GST'} notification threshold crore")
+
+        clean_queries = normalize_llm_search_queries(raw_queries, max_queries=3)
         if not clean_queries:
             clean_queries = _heuristic_fallback(effective_query, current_fy).search_queries[:3]
 

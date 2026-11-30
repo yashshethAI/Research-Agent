@@ -9,6 +9,7 @@ from backend.app.agents.nodes.save_session import save_session_node
 from backend.app.agents.nodes.synthesize_answer import synthesize_answer_node
 from backend.app.agents.nodes.understand_query import understand_query_node
 from backend.app.agents.nodes.validate_citations import validate_citations_node
+from backend.app.agents.nodes.verify_answer import verify_answer_node
 from backend.app.agents.state import ResearchState
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ def create_gst_research_graph() -> StateGraph:
     builder.add_node("understand_query", understand_query_node)
     builder.add_node("retrieve_evidence", retrieve_evidence_node)
     builder.add_node("synthesize_answer", synthesize_answer_node)
+    builder.add_node("verify_answer", verify_answer_node)
     builder.add_node("validate_citations", validate_citations_node)
     builder.add_node("save_session", save_session_node)
 
@@ -55,7 +57,8 @@ def create_gst_research_graph() -> StateGraph:
             "synthesize": "synthesize_answer",
         },
     )
-    builder.add_edge("synthesize_answer", "validate_citations")
+    builder.add_edge("synthesize_answer", "verify_answer")
+    builder.add_edge("verify_answer", "validate_citations")
     builder.add_edge("validate_citations", "save_session")
     builder.add_edge("save_session", END)
 

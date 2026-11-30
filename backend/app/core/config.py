@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     RESEARCH_LLM_MAX_TOKENS: int | None = 700
     RESEARCH_LLM_REASONING_EFFORT: str | None = "none"
 
+    # Answer Verification (Call #3 — Conditional Micro-Audit for <30B Accuracy)
+    ENABLE_ANSWER_VERIFICATION: str = "risk_only"
+    VERIFY_AUTO_REPAIR: bool = False
+    VERIFY_LLM_MAX_TOKENS: int = 350
+
     # Web Search (Local-First SearXNG)
     SEARCH_PROVIDER: str = "searxng"
     SEARXNG_BASE_URL: str = "http://localhost:8080"

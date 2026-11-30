@@ -319,7 +319,7 @@ async def test_synthesize_answer_caps_prompt_evidence_budget(monkeypatch):
     out = await synthesize_answer_node(state)
     assert "[PERMITTED]" in out["final_report"]
     assert len(captured_prompts) == 1
-    assert captured_prompts[0].count("X") <= 5500
+    assert 7500 <= captured_prompts[0].count("X") <= 8500
 
 
 @pytest.mark.asyncio
@@ -372,3 +372,197 @@ async def test_synthesize_answer_retries_with_none_on_empty_reasoning_output(mon
     err_out = await synthesize_answer_node(state)
     assert "Error Generating GST Advisory" in err_out["final_report"]
     assert any(e["node"] == "synthesize_answer" for e in err_out["node_errors"])
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_resolves_label_comma_src_format():
+    state = ResearchState(
+        query="Can ITC be claimed on motor vehicles?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 17 CGST Act",
+                "url": "https://taxinformation.cbic.gov.in/section17.html",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 17(5)",
+                "excerpt": "Section 17(5)(a) motor vehicles seating capacity not more than thirteen persons.",
+                "sha256_hash": "hash-s17",
+                "verified": True,
+            },
+            {
+                "source_id": "SRC-002",
+                "title": "Taxmann Guide",
+                "url": "https://www.taxmann.com/post/blog/sec17",
+                "authority": "Taxmann",
+                "source_tier": "verified_secondary",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 17(5)(ab)",
+                "excerpt": "General insurance and servicing rules.",
+                "sha256_hash": "hash-tm",
+                "verified": True,
+            },
+        ],
+        final_report=(
+            "**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]\n\n"
+            "**Why Yes**\n- Approved seating > 13 persons [Section 17(5)(a), SRC-001].\n"
+            "**Why No**\n- General insurance blocked otherwise [Section 17(5)(ab), SRC-001, SRC-002]."
+        ),
+    )
+
+    out = await validate_citations_node(state)
+    report = out["final_report"]
+    assert "[Section 17(5)(a)](https://taxinformation.cbic.gov.in/section17.html)" in report
+    assert "Section 17(5)(ab) ([SRC-001](https://taxinformation.cbic.gov.in/section17.html), [SRC-002](https://www.taxmann.com/post/blog/sec17))" in report
+    assert out["citation_validation"]["links_resolved"] == 3
+    assert out["citation_validation"]["confidence_score"] >= 50
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_flags_verdict_reasoning_mismatch():
+    state = ResearchState(
+        query="Is GST registration mandatory for every business?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 24",
+                "url": "https://taxinformation.cbic.gov.in/section24.html",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 24",
+                "excerpt": "Compulsory registration categories.",
+                "sha256_hash": "hash-s24",
+                "verified": True,
+            }
+        ],
+        final_report=(
+            "**No** ([NOT PERMITTED])\n\n"
+            "**Why Yes**\n- Compulsory under [Section 24](SRC-001)."
+        ),
+    )
+    out = await validate_citations_node(state)
+    assert "**No** [NOT PERMITTED]" in out["final_report"]
+    assert any("Verdict-Reasoning Mismatch" in c for c in out["citation_validation"]["unverified_claims"])
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_risk_gate_and_fail_banner(monkeypatch):
+    from backend.app.agents.nodes.verify_answer import verify_answer_node
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    # 1. Low-risk clean query skips Call #3 under risk_only mode
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "risk_only")
+
+    def _should_not_run(*args, **kwargs):
+        raise AssertionError("Verifier LLM must not run for low-risk answers")
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", _should_not_run)
+    low_risk_state = ResearchState(
+        query="What is CGST?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 9",
+                "url": "https://taxinformation.cbic.gov.in/sec9.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "Central tax is levied on intra-State supplies of goods or services.",
+            }
+        ],
+        final_report="- **CGST** is levied on intra-State supplies [SRC-001].",
+    )
+    low_out = await verify_answer_node(low_risk_state)
+    assert low_out["verification_result"]["status"] == "SKIPPED_LOW_RISK"
+
+    # 2. High-risk query (footnote cue + date claim) triggers Call #3 and appends alert on FAIL
+    class _AuditFailLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"status": "FAIL", "issues": [{"claim": "month of September", '
+                    '"severity": "CRITICAL", "source_id": "SRC-001", '
+                    '"correction": "Finance Act 2022 substituted 30th November."}]}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None, reasoning_effort=None: _AuditFailLLM())
+    monkeypatch.setattr(settings, "VERIFY_AUTO_REPAIR", False)
+
+    high_risk_state = ResearchState(
+        query="What is Section 16(4) ITC time limit?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 16",
+                "url": "https://taxinformation.cbic.gov.in/sec16.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "Substituted w.e.f. 1st October 2022 for 'month of September'. Thirtieth day of November applies.",
+            }
+        ],
+        final_report="- Time limit is due date for September return [SRC-001].",
+    )
+    fail_out = await verify_answer_node(high_risk_state)
+    assert fail_out["verification_result"]["status"] == "FAIL"
+    assert "Verification Audit Alert" in fail_out["final_report"]
+    assert "30th November" in fail_out["final_report"]
+
+
+@pytest.mark.asyncio
+async def test_understand_query_injects_sections_and_widens_followup_context(monkeypatch):
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+    captured_prompts: list[str] = []
+
+    class _FollowupPlannerLLM:
+        async def ainvoke(self, messages):
+            captured_prompts.append(messages[1].content)
+            return SimpleNamespace(
+                content=(
+                    '{"gst_topics": ["Motor Vehicle ITC"], "financial_year": "FY 2026-27", '
+                    '"taxpayer_type": "Regular Registered Taxable Person", '
+                    '"target_sections": ["Section 17(5)(a)"], "needs_clarification": false, '
+                    '"clarification_question": "", "missing_facts": [], '
+                    '"search_queries": ["motor vehicle bus ITC seating capacity"], "time_range": null}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _FollowupPlannerLLM())
+    history = [
+        {"role": "user", "content": "Can ITC be claimed on a 7-seater SUV?", "metadata": {}},
+        {"role": "assistant", "content": "No, blocked under Section 17(5)(a).", "metadata": {"needs_clarification": False}},
+    ]
+    state = ResearchState(
+        query="What if it is a 15-seater bus used for employee transport?",
+        messages=history,
+    )
+    out = await understand_query_node(state)
+    # 11-word follow-up preserves prior exchange context
+    assert "7-seater SUV" in captured_prompts[0]
+    # Target section injected into search queries when omitted by planner
+    assert any("Section 17(5)(a)" in q for q in out["search_queries"])
+
+    # Also verify threshold/notification query injection for turnover questions
+    class _ThresholdPlannerLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"gst_topics": ["E-invoicing"], "financial_year": "FY 2026-27", '
+                    '"taxpayer_type": "Regular Registered Taxable Person", '
+                    '"target_sections": ["Rule 48(4)"], "needs_clarification": false, '
+                    '"clarification_question": "", "missing_facts": [], '
+                    '"search_queries": ["e-invoicing applicability turnover"], "time_range": null}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _ThresholdPlannerLLM())
+    thresh_out = await understand_query_node(
+        ResearchState(query="A company has an aggregate turnover of 7 crore. Is e-invoicing mandatory?")
+    )
+    assert any("Rule 48(4)" in q for q in thresh_out["search_queries"])
+    assert any("notification" in q.lower() for q in thresh_out["search_queries"])

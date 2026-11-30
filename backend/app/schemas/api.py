@@ -26,6 +26,8 @@ class ChatResponse(BaseModel):
     llm_configured: bool = True
     search_tiers_used: list[str] = Field(default_factory=list)
     node_errors: list[dict[str, Any]] = Field(default_factory=list)
+    confidence_score: int | None = None
+    verification_status: str | None = None
     status: str = "completed"
 
 

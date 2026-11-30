@@ -28,6 +28,9 @@ def test_settings_default_values():
     assert s.SOURCE_CACHE_TTL_SECONDS == 21600
     assert s.MAX_SEARCH_RESULTS == 20
     assert s.MAX_FETCH_SOURCES == 8
+    assert s.ENABLE_ANSWER_VERIFICATION == "risk_only"
+    assert s.VERIFY_AUTO_REPAIR is False
+    assert s.VERIFY_LLM_MAX_TOKENS == 350
 
 
 def test_is_llm_configured_logic():

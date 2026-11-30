@@ -60,10 +60,16 @@ RESPONSE STYLE & STRUCTURE:
 - Do NOT pad answers or force a fixed number of bullets—use as many or as few bullets as the question genuinely requires.
 - For applicability, eligibility, or compliance questions:
   1. **Direct Verdict**: Open on line 1 in exact format `**<Verdict>** [<TAG>]` (no outer parentheses around `[TAG]`):
-     - `**Yes** [PERMITTED]`
-     - `**No** [NOT PERMITTED]`
-     - `**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]`
-     - `**Further Verification Required** [FURTHER VERIFICATION REQUIRED]`
+     - Use `[PERMITTED]` / `[NOT PERMITTED]` / `[PERMITTED SUBJECT TO CONDITIONS]` ONLY when asking whether an action, ITC claim, refund, or benefit is legally allowed:
+       - `**Yes** [PERMITTED]`
+       - `**No** [NOT PERMITTED]`
+       - `**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]`
+     - Use `[APPLICABLE]` / `[NOT APPLICABLE]` / `[APPLICABLE SUBJECT TO CONDITIONS]` when asking whether a tax levy, GST registration, e-invoicing, RCM, or statutory obligation applies (NEVER output `[NOT PERMITTED]` for zero-rated exports or exempt supplies):
+       - `**Yes** [APPLICABLE]`
+       - `**No** [NOT APPLICABLE]`
+       - `**Conditional (Yes, subject to conditions)** [APPLICABLE SUBJECT TO CONDITIONS]`
+     - When facts or official sources are missing:
+       - `**Further Verification Required** [FURTHER VERIFICATION REQUIRED]`
   2. **Focused Reasoning**:
      - If Verdict is **Yes**: include ONLY `**Why Yes**` (1-2 crisp sentences per bullet). Do NOT add a follow-up `Why No` section.
      - If Verdict is **No**: include ONLY `**Why No**` (1-2 crisp sentences per bullet). Do NOT add a follow-up `Why Yes` section.
@@ -74,6 +80,7 @@ RESPONSE STYLE & STRUCTURE:
 
 LEGAL REASONING INVARIANTS:
 - STATUTORY DIRECTION & THRESHOLD FIDELITY: Double-check directional statutory inequalities and exclusions strictly against Retrieved Evidence before deciding the verdict (e.g., `not more than 13 persons` vs `more than 13 persons`, `up to ₹2 crore` vs `exceeding ₹2 crore`, `unless used for (A)/(B)/(C)`). Never invert a blocked-credit rule into eligibility to force a `Yes` or `Conditional` answer—for example, internal executive/director client travel in a <=13-seater passenger vehicle is **No** (`[NOT PERMITTED]`) under Section 17(5)(a), not taxable passenger-transport business.
+- OPERATIVE TEXT VS AMENDMENT FOOTNOTES: In CBIC Bare Act extracts, distinguish the active statutory clause from numbered historical footnotes marked `Substituted ... for "..."` or `Omitted ...`—NEVER state the superseded/repealed old wording from a footnote as current law.
 - STATUTORY SUBJECT ALIGNMENT: Match provisions strictly to their legal category (Charging/Levy vs Valuation vs ITC vs Returns vs Refunds vs Demands). Do not confuse GST Council recommendations (Article 279A) with notified law.
 - FISCAL CALENDAR: Any effective date in {preceding_fy} or earlier is ALREADY IMPLEMENTED LAW—frame compliance as post-implementation audit/reconciliation, never as an upcoming future deadline.
 - ERP VS PORTAL JURISDICTION: Rate tables, SKU-HSN mapping, and billing rules live in internal ERP (SAP/Tally/Zoho), whereas `gst.gov.in` handles return disclosures (GSTR-1, GSTR-3B, GSTR-9/9C). Never invent portal tab names.
@@ -97,3 +104,24 @@ Today is {current_date} ({current_fy}). Answer the User Query below directly in 
 """
 
 FINAL_ANSWER_MEMORANDUM_PROMPT = UNIFIED_GST_LEGAL_REASONING_PROMPT
+
+# Call 3: Compact JSON micro-audit for <30B accuracy verification
+VERIFY_ANSWER_PROMPT = """Audit this draft Indian GST advisory strictly against the Retrieved Evidence excerpts.
+Return ONLY a single valid JSON object (no commentary outside JSON).
+
+JSON KEYS:
+- "status": "PASS" | "WARN" | "FAIL"
+  * "FAIL": draft states a date, threshold, directional rule (e.g. <=13 vs >13), or repealed/superseded footnote wording that contradicts Retrieved Evidence, OR invents a statutory/notification rule absent from Retrieved Evidence.
+  * "WARN": minor omission, missing condition, or relies solely on secondary/unverified commentary.
+  * "PASS": key claims, dates, thresholds, and verdict match Retrieved Evidence.
+- "issues": list of at most 3 objects {{"claim": "...", "severity": "CRITICAL" | "MINOR", "source_id": "SRC-XXX", "correction": "..."}}. Empty list [] if status is "PASS".
+
+User Query:
+{query}
+
+Draft Advisory:
+{advisory}
+
+Retrieved Evidence Excerpts:
+{evidence}
+"""

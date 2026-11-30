@@ -11,12 +11,23 @@ _TIER_BADGES = {
 }
 
 
-def render_evidence_panel(evidence_records: list[dict[str, Any]]) -> None:
+def render_evidence_panel(
+    evidence_records: list[dict[str, Any]],
+    confidence_score: int | None = None,
+    verification_status: str | None = None,
+) -> None:
     """Renders structured, clickable legal evidence retrieved across source tiers."""
     if not evidence_records:
         return
 
-    with st.expander(f"📑 Retrieved Legal Evidence ({len(evidence_records)} Sources)", expanded=False):
+    badge_parts: list[str] = []
+    if confidence_score is not None:
+        badge_parts.append(f"Confidence: {confidence_score}/100")
+    if verification_status and verification_status not in ("SKIPPED", "NOT_RUN"):
+        badge_parts.append(f"Audit: {verification_status}")
+    suffix = f" | {' · '.join(badge_parts)}" if badge_parts else ""
+
+    with st.expander(f"📑 Retrieved Legal Evidence ({len(evidence_records)} Sources{suffix})", expanded=False):
         for e in evidence_records:
             src_id = e.get("source_id", "SRC")
             title = e.get("title", "Official Source")

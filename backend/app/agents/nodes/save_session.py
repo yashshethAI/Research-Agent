@@ -48,6 +48,8 @@ async def save_session_node(state: ResearchState) -> dict[str, Any]:
                     "research_id": res_id,
                     "evidence_count": len(state.evidence_records),
                     "needs_clarification": state.needs_clarification,
+                    "confidence_score": (state.citation_validation or {}).get("confidence_score"),
+                    "verification_status": (state.verification_result or {}).get("status"),
                 },
             )
 
@@ -74,6 +76,7 @@ async def save_session_node(state: ResearchState) -> dict[str, Any]:
                     "financial_year": state.extracted_facts.get("financial_year"),
                     "evidence_count": len(state.evidence_records),
                     "needs_clarification": state.needs_clarification,
+                    "verification_result": state.verification_result,
                     "citation_validation": state.citation_validation,
                     "execution_trace": trace,
                     "node_errors": errors,
