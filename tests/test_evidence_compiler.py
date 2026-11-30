@@ -110,3 +110,10 @@ def test_detect_spa_shell_and_rerank():
     ]
     ranked = rerank_search_results(hits, query="Section 16(5) Circular 211", target_terms=["Section 16(5)"])
     assert ranked[0].domain == "www.cbic.gov.in"
+
+
+def test_detect_error_or_404_page():
+    from backend.app.tools.evidence_extractor import detect_error_or_404_page
+
+    assert detect_error_or_404_page("Taxmann - Page Not Found", "Sorry, the page you requested was not found.") is True
+    assert detect_error_or_404_page("Section 17(5) CGST Act", "Motor vehicles blocked credit under Section 17(5)(a).") is False

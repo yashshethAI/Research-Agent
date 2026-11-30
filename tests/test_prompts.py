@@ -28,6 +28,10 @@ def test_unified_gst_legal_reasoning_prompt_structure():
     assert "Direct Verdict" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Why Yes" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Why No" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Do NOT add a follow-up `Why No` section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Do NOT add a follow-up `Why Yes` section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "STATUTORY DIRECTION & THRESHOLD FIDELITY" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "{user_role}" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Never skip operative legal wordings" in UNIFIED_GST_LEGAL_REASONING_PROMPT
 
     assert "{current_date}" in UNIFIED_GST_LEGAL_REASONING_PROMPT

@@ -97,7 +97,7 @@ def handle_delete_conv(conv_id: str):
 
 
 # Render Sidebar
-active_role = render_sidebar(
+render_sidebar(
     config_status=st.session_state.config_status,
     conversations=st.session_state.conversations,
     current_conv_id=st.session_state.conversation_id,
@@ -107,17 +107,8 @@ active_role = render_sidebar(
 )
 
 # Main Workspace Header
-col_title, col_status = st.columns([0.75, 0.25])
-with col_title:
-    st.markdown("## ⚖️ GST Practice Copilot — India")
-    st.markdown("*Autonomous Legal Research & Advisory Engine for Indian Chartered Accountants and Tax Advocates*")
-with col_status:
-    st.markdown(
-        f"<div style='text-align: right; padding-top: 10px;'>"
-        f"<span style='background-color: #e3f2fd; color: #0d47a1; padding: 4px 10px; border-radius: 12px; font-weight: 600; font-size: 0.85em;'>"
-        f"Mode: {active_role}</span></div>",
-        unsafe_allow_html=True,
-    )
+st.markdown("## ⚖️ GST Practice Copilot — India")
+st.markdown("*Autonomous Legal Research & Advisory Engine for Indian Chartered Accountants and Tax Advocates*")
 
 # Backend Connectivity Check
 health = api_client.get_health()
@@ -186,7 +177,7 @@ if user_prompt:
     st.session_state.messages.append({
         "role": "user",
         "content": user_prompt,
-        "metadata": {"user_role": active_role},
+        "metadata": {},
     })
 
     # Execute research through backend with real-time SSE streaming
@@ -202,7 +193,6 @@ if user_prompt:
                 for event_data in api_client.stream_chat(
                     query=user_prompt,
                     conversation_id=st.session_state.conversation_id,
-                    user_role=active_role,
                 ):
                     event_type = event_data.get("event")
 

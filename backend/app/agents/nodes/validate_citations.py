@@ -12,6 +12,11 @@ from backend.app.core.logging_utils import make_trace_entry, reset_log_context, 
 logger = logging.getLogger(__name__)
 
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_MD_MULTI_SRC_LINK_RE = re.compile(r"\[([^\]]+)\]\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})+)\)", re.IGNORECASE)
+_VERDICT_PAREN_TAG_RE = re.compile(
+    r"^(\*\*(?:Yes|No|Conditional[^*]*|Further Verification Required)\*\*)\s*\(\[(PERMITTED|NOT PERMITTED|PERMITTED SUBJECT TO CONDITIONS|FURTHER VERIFICATION REQUIRED)\]\)",
+    re.MULTILINE,
+)
 _SRC_REF_RE = re.compile(r"^(?:#|https?://)?(SRC-\d{3})$", re.IGNORECASE)
 _BARE_SRC_GROUP_RE = re.compile(r"(?<!\[)\[(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!\()", re.IGNORECASE)
 _PAREN_SRC_GROUP_RE = re.compile(r"(?<!\])\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\)", re.IGNORECASE)
@@ -87,6 +92,12 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
                     parts.append(f"{src_id} *(unverified)*")
             return ", ".join(parts)
 
+        # Pass 0: Expand multi-source [Label](SRC-002, SRC-003) before single-target link audit
+        audited_report = _MD_MULTI_SRC_LINK_RE.sub(
+            lambda m: f"{m.group(1)} ({_resolve_src_list(m.group(2))})",
+            report,
+        )
+
         # Pass 1: Resolve [Label](SRC-XXX) and strip fabricated external URLs
         def _audit_md_link(match: re.Match[str]) -> str:
             nonlocal links_resolved, links_stripped
@@ -115,7 +126,8 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             unverified_claims.append(f"Removed ungrounded link URL: {target}")
             return f"{label} *(link unverified)*"
 
-        audited_report = _MD_LINK_RE.sub(_audit_md_link, report)
+        audited_report = _MD_LINK_RE.sub(_audit_md_link, audited_report)
+        audited_report = _VERDICT_PAREN_TAG_RE.sub(r"\1 [\2]", audited_report)
 
         # Pass 2: Convert bare [SRC-008] / [SRC-003, SRC-007] into clickable links
         audited_report = _BARE_SRC_GROUP_RE.sub(
@@ -147,6 +159,10 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
         if has_unverified_fallback:
             notices.append(
                 "Note: Primary official portals did not cover all points; fallback sources from the open web were consulted and should be cross-checked on CBIC/GST portals."
+            )
+        elif "official" not in tiers_used and "verified_secondary" in tiers_used:
+            notices.append(
+                "Note: Primary official portals did not return matching extracts for this query; verified secondary commentary was consulted and should be cross-checked against CBIC notifications/acts."
             )
         if unverified_claims:
             notices.append(

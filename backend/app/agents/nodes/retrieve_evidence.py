@@ -16,6 +16,7 @@ from backend.app.core.logging_utils import (
 from backend.app.tools.evidence_extractor import (
     compile_relevant_evidence,
     detect_bot_block,
+    detect_error_or_404_page,
     detect_spa_shell,
     is_evidence_sufficient,
     is_utility_or_homepage_url,
@@ -150,6 +151,17 @@ async def _fetch_and_parse_candidates(
                 extracted = HTMLParser.parse_html(html_str, base_url=outcome.url)
                 doc_type = "Statutory Portal HTML Page"
                 extracted_text = extracted.get("text") or ""
+                if detect_error_or_404_page(extracted.get("title") or hit.title or "", extracted_text):
+                    logger.warning(f"Soft-404 / Page Not Found detected for {outcome.url}; skipping.")
+                    errors.append(
+                        make_node_error(
+                            "retrieve_evidence",
+                            "fetch_404",
+                            RuntimeError("Target URL returned a Page Not Found / soft-404 page"),
+                            outcome.url,
+                        )
+                    )
+                    continue
                 is_bot_blocked = detect_bot_block(html_str, extracted_text)
                 is_spa = False if is_bot_blocked else detect_spa_shell(html_str, extracted_text)
 

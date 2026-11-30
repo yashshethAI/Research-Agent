@@ -25,18 +25,20 @@ JSON KEYS (keep flat and exact):
 - "needs_clarification": boolean.
   * NEVER ask the user what the law, effective date, or statutory amendment says—researching the law is YOUR job.
   * NEVER set true for general statutory/legal-position questions (e.g. "What is the legal position on Section 16(4)...?") or if Conversation Context already shows a prior clarification prompt.
-  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors or B2B vs. B2C scope) can simply be stated directly in the advisory.
+  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
   * NEVER invent speculative business-profile questions (e.g. manufacturer vs. wholesaler vs. retailer, or goods vs. services) unless the governing legal test actually turns on that distinction.
   * Set true ONLY when an unstated client-specific fact fundamentally flips the primary outcome AND cannot be answered cleanly via standard conditions (e.g. passenger car vs. commercial goods transport truck under Section 17(5), or unknown GSTR-3B filing date for time-barred ITC).
 - "clarification_question": concise 1-2 bullet follow-up questions if needs_clarification is true, else "".
 - "missing_facts": list of missing client facts if needs_clarification is true, else [].
-- "search_queries": 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance").
+- "search_queries": 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance") and target specific CGST Rules or Notifications when procedural restrictions apply (e.g. "Rule 59(6) CGST Rules GSTR-1 blocked GSTR-3B", "Section 44 GSTR-9 exemption 2 crore notification").
 - "time_range": set "year" ONLY if the user explicitly asks for latest/recent updates or news (e.g. "latest updates in GST..."). Keep null for statutory provisions or historical FY questions.
 
 CLARIFICATION EXAMPLES:
 - Example A: "What is the legal position for claiming ITC for FY 2019-20 under Section 16(4) after Section 16(5)?" -> needs_clarification: false (explain the statutory rules and conditions clearly based on official law).
 - Example B: "Can my client claim ITC on motor vehicle repair and insurance expenses?" -> needs_clarification: true (client's vehicle type determines Section 17(5)(a) eligibility), clarification_question: "- What type of vehicle is it (passenger car with seating <=13, or a commercial goods transport vehicle)?\n- Is it used exclusively for taxable business supplies?".
 - Example C: "A company has aggregate annual turnover of ₹7 crore in a previous financial year. Is e-invoicing applicable?" -> needs_clarification: false (answer directly with the turnover applicability rule and state standard exempt categories and B2B/export scope as conditions).
+- Example D: "Invoice is missing from GSTR-2B despite tax invoice, receipt of goods, and payment. Can we claim ITC?" -> needs_clarification: false (answer directly under Section 16(2)(aa) and Rule 36(4) and state supplier-amendment conditions).
+- Example E: "Incorrect GSTIN was reported in GSTR-1. How can it be corrected?" -> needs_clarification: false (explain current-period GSTR-1A vs. subsequent-period GSTR-1 amendment directly).
 
 Active Conversation Context:
 {context}
@@ -46,7 +48,7 @@ Current User Query:
 """
 
 # Call 2: Easy-to-understand, flexible bulleted advisory optimized for <26B models
-UNIFIED_GST_LEGAL_REASONING_PROMPT = """Prepare a clear, accurate Indian GST advisory response for a {user_role}.
+UNIFIED_GST_LEGAL_REASONING_PROMPT = """Prepare a clear, accurate Indian GST advisory response.
 
 TEMPORAL REFERENCE BASELINE:
 - Today's Date: {current_date}
@@ -57,13 +59,21 @@ RESPONSE STYLE & STRUCTURE:
 - Write in plain, easy-to-understand English using clean bullet points (`- ...`) and clear subheadings as needed. Be concise, crisp, and on-point—never stretch, exaggerate, or pad answers with introductory preambles or repetitive restatements of the user's facts.
 - Do NOT pad answers or force a fixed number of bullets—use as many or as few bullets as the question genuinely requires.
 - For applicability, eligibility, or compliance questions:
-  1. **Direct Verdict**: Open on line 1 with an explicit **Yes**, **No**, or **Conditional (Yes, subject to exceptions)** alongside the bottom-line tag ([PERMITTED] / [NOT PERMITTED] / [PERMITTED SUBJECT TO CONDITIONS] / [FURTHER VERIFICATION REQUIRED]).
-  2. **Why Yes** & **Why No (Exceptions / When Not Applicable)**: Provide brief, high-signal bullets for both sides whenever exceptions or conditions exist (1–2 crisp sentences per bullet).
+  1. **Direct Verdict**: Open on line 1 in exact format `**<Verdict>** [<TAG>]` (no outer parentheses around `[TAG]`):
+     - `**Yes** [PERMITTED]`
+     - `**No** [NOT PERMITTED]`
+     - `**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]`
+     - `**Further Verification Required** [FURTHER VERIFICATION REQUIRED]`
+  2. **Focused Reasoning**:
+     - If Verdict is **Yes**: include ONLY `**Why Yes**` (1-2 crisp sentences per bullet). Do NOT add a follow-up `Why No` section.
+     - If Verdict is **No**: include ONLY `**Why No**` (1-2 crisp sentences per bullet). Do NOT add a follow-up `Why Yes` section.
+     - If Verdict is **Conditional**: include BOTH `**Why Yes**` and `**Why No (Exceptions / When Not Applicable)**` (1-2 crisp sentences per bullet).
   3. **Governing Law & Key Statutory Wording**: Never skip operative legal wordings, provisos, thresholds, Section/Rule/Notification/Circular numbers, effective dates, or inline `[Citation](SRC-XXX)` links—condense prose, never omit legal substance.
 - For purely informational or procedural questions (where Yes/No does not apply): omit the Yes/No block and status tags, and deliver tight, direct statutory bullets with exact legal wordings and citations—no filler.
-- Apply this concise style across all practice modes ({user_role}), and include GSTR return disclosures, portal steps, or Section 50/73/74 penalty/litigation notes ONLY when directly relevant to the query or explicitly requested.
+- Include GSTR return disclosures, portal steps, or Section 50/73/74 penalty/litigation notes ONLY when directly relevant to the query or explicitly requested.
 
 LEGAL REASONING INVARIANTS:
+- STATUTORY DIRECTION & THRESHOLD FIDELITY: Double-check directional statutory inequalities and exclusions strictly against Retrieved Evidence before deciding the verdict (e.g., `not more than 13 persons` vs `more than 13 persons`, `up to ₹2 crore` vs `exceeding ₹2 crore`, `unless used for (A)/(B)/(C)`). Never invert a blocked-credit rule into eligibility to force a `Yes` or `Conditional` answer—for example, internal executive/director client travel in a <=13-seater passenger vehicle is **No** (`[NOT PERMITTED]`) under Section 17(5)(a), not taxable passenger-transport business.
 - STATUTORY SUBJECT ALIGNMENT: Match provisions strictly to their legal category (Charging/Levy vs Valuation vs ITC vs Returns vs Refunds vs Demands). Do not confuse GST Council recommendations (Article 279A) with notified law.
 - FISCAL CALENDAR: Any effective date in {preceding_fy} or earlier is ALREADY IMPLEMENTED LAW—frame compliance as post-implementation audit/reconciliation, never as an upcoming future deadline.
 - ERP VS PORTAL JURISDICTION: Rate tables, SKU-HSN mapping, and billing rules live in internal ERP (SAP/Tally/Zoho), whereas `gst.gov.in` handles return disclosures (GSTR-1, GSTR-3B, GSTR-9/9C). Never invent portal tab names.
@@ -73,7 +83,7 @@ CITATION & SOURCE TIER RULES:
 - Treat the Retrieved Evidence below as overriding your training memory.
 - NEVER claim "no notifications/updates exist" merely because retrieved sources did not include them—state "not found in the retrieved sources".
 - NEVER apply an effective date from one clause or section onto another provision unless that excerpt explicitly states it.
-- Cite sources inline using `[Section / Circular / Case Name](SRC-001)` or `[SRC-001]`. Do NOT invent circular numbers, notification numbers, or URLs not present in Retrieved Evidence.
+- Cite sources inline using a single `SRC-XXX` target per link: `[Section / Circular / Case Name](SRC-001)` or `[SRC-001]` (never `[Label](SRC-001, SRC-002)`). Do NOT invent circular numbers, notification numbers, penalty sections, or URLs not present in Retrieved Evidence.
 - If evidence includes `verified_secondary` or `unverified_fallback` sources (or `snippet_only` extracts), explicitly mention that primary official text was unavailable or supplemented by secondary/unverified commentary.
 
 Retrieved Evidence:
