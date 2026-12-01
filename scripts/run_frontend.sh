@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# Launch Streamlit Frontend Dashboard
+# Launch React + TypeScript Frontend Dashboard (Vite)
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 
-cd "$ROOT_DIR"
+cd "${ROOT_DIR}/frontend"
 
-if [ -d ".venv" ]; then
-    source .venv/bin/activate
+if [ ! -d "node_modules" ]; then
+    echo "📦 Installing frontend Node dependencies..."
+    npm install
 fi
 
-export PYTHONPATH="${ROOT_DIR}:${PYTHONPATH:-}"
-
-echo "⚖️ Starting GST Practice Copilot Streamlit UI on http://localhost:8501..."
-exec streamlit run frontend/app.py --server.port 8501 --server.headless false
+echo "⚖️ Starting GST Practice Copilot React UI on http://localhost:5173..."
+exec npm run dev

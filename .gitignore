@@ -10,3 +10,6 @@ __pycache__/
 data/
 *.log
 .DS_Store
+node_modules/
+frontend/dist/
+*.tsbuildinfo

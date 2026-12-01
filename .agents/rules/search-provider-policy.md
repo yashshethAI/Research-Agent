@@ -13,7 +13,7 @@
 
 ## Testing & Configuration Synchronization
 4. **Hermetic Tests**: Automated tests under `tests/` must mock network calls (`httpx.AsyncClient` / `health_check`) or use `MockSearchAdapter` so `pytest` passes reliably even when SearXNG is offline.
-5. **Cross-Layer Sync**: Whenever search settings or providers change, update `backend/app/core/config.py`, `.env.example`, `/api/v1/health` & `/api/v1/config/status`, `frontend/components/sidebar.py`, `README.md`, and `tests/test_config.py` together.
+5. **Cross-Layer Sync**: Whenever search settings or providers change, update `backend/app/core/config.py`, `.env.example`, `/api/v1/health` & `/api/v1/config/status`, `frontend/src/components/Sidebar.tsx`, `frontend/src/types/api.ts`, `README.md`, and `tests/test_config.py` together.
 
 ## Dynamic Query Planning & Grounding Invariants
 6. **No Static Query Templates or Blanket Recency Filters**: Generate search queries dynamically from extracted legal intent and persisted conversation history. Never apply `time_range="year"` based on generic keywords like `"amendment"` or `"current"`.
