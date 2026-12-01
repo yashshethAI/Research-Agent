@@ -276,6 +276,17 @@ verified_secondary_sources:
       - "vinodkothari.com"
       - "www.vinodkothari.com"
 
+  - id: indian_kanoon
+    name: "Indian Kanoon"
+    base_url: "https://indiankanoon.org"
+    authority: "Indian Kanoon Court & Tribunal Judgment Archive"
+    priority: 2
+    document_types:
+      - "Supreme Court, High Court & Tribunal GST Judgments"
+    domains:
+      - "indiankanoon.org"
+      - "www.indiankanoon.org"
+
 # Tier 3: Open-Web Fallback Policy (Fallback 2, controlled by ALLOW_UNVERIFIED_FALLBACK in .env)
 unverified_fallback_policy:
   blocked_domains: []

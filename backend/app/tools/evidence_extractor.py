@@ -605,6 +605,7 @@ def is_evidence_sufficient(
     query: str,
     research_plan: dict[str, Any] | None = None,
     min_sources: int | None = None,
+    allow_snippet_fallback: bool = False,
 ) -> tuple[bool, str]:
     """Determines whether retrieved evidence is sufficient or should escalate to a fallback tier."""
     threshold = min_sources if min_sources is not None else settings.MIN_OFFICIAL_SOURCES_SUFFICIENT
@@ -613,7 +614,18 @@ def is_evidence_sufficient(
         if e.get("fetch_status") == "fetched" and len((e.get("excerpt") or "").strip()) >= 150
     ]
 
-    if not usable:
+    snippet_usable = (
+        [
+            e for e in evidence_records
+            if e.get("fetch_status") == "snippet_only"
+            and e.get("source_tier") in ("official", "verified_secondary")
+            and len((e.get("excerpt") or "").strip()) >= 80
+        ]
+        if allow_snippet_fallback
+        else []
+    )
+
+    if not usable and not snippet_usable:
         if evidence_records and all(e.get("fetch_status") == "spa_shell" for e in evidence_records):
             return False, "Only JS-rendered SPA shells were returned; escalating source tier."
         return False, "No full fetched documents with substantive text retrieved yet."
@@ -672,6 +684,23 @@ def is_evidence_sufficient(
         # otherwise escalate once to check secondary sources when threshold >= 2.
         if threshold <= 1:
             return True, "Found authoritative official statutory match."
+
+    if allow_snippet_fallback and snippet_usable:
+        snippet_relevant = 0
+        for rec in snippet_usable:
+            text_l = f"{rec.get('title', '')} {rec.get('excerpt', '')}".lower()
+            kw_matches = sum(1 for kw in specific_keywords if kw in text_l)
+            cit_matches = sum(1 for cit in citations if _citation_matches_text(cit, text_l))
+            if cit_matches >= 1 or kw_matches >= min(2, max(1, len(specific_keywords))):
+                dedup_key = rec.get("url") or rec.get("source_id")
+                if dedup_key not in seen_unique_keys:
+                    seen_unique_keys.add(dedup_key)
+                    snippet_relevant += 1
+        if relevant_count + snippet_relevant >= min(1, threshold):
+            return True, (
+                f"Proceeding with {relevant_count} full-text + {snippet_relevant} substantive "
+                "Tier 1/2 snippet fallback source(s)."
+            )
 
     return False, (
         f"Only {relevant_count} relevant unique full-text source(s) matched (need {threshold}); "

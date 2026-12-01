@@ -183,3 +183,43 @@ def test_sufficiency_deduplicates_mirrored_cbic_views_and_checks_threshold_deleg
     )
     assert sufficient is False
     assert "delegates thresholds" in reason or "Only 1 relevant unique" in reason
+
+
+def test_sufficiency_allows_substantive_snippet_fallback_only_when_enabled():
+    from backend.app.tools.evidence_extractor import compile_relevant_evidence, is_evidence_sufficient
+
+    records = compile_relevant_evidence(
+        parsed_docs=[
+            {
+                "url": "https://www.taxmann.com/post/blog/rule-86a-negative-blocking",
+                "title": "Rule 86A Negative Blocking High Court Judgment",
+                "text": (
+                    "High Courts held that Rule 86A of the CGST Rules only permits blocking credit actually "
+                    "available in the electronic credit ledger and does not authorize negative blocking."
+                ),
+                "source_tier": "verified_secondary",
+                "fetch_status": "snippet_only",
+                "sha256_hash": "snippet-86a",
+            }
+        ],
+        query="Can an officer negative block electronic credit ledger under Rule 86A?",
+        research_plan={"target_sections": ["Rule 86A"]},
+        tier="verified_secondary",
+    )
+
+    strict_ok, _ = is_evidence_sufficient(
+        records,
+        query="Can an officer negative block electronic credit ledger under Rule 86A?",
+        research_plan={"target_sections": ["Rule 86A"]},
+        allow_snippet_fallback=False,
+    )
+    assert strict_ok is False
+
+    fallback_ok, reason = is_evidence_sufficient(
+        records,
+        query="Can an officer negative block electronic credit ledger under Rule 86A?",
+        research_plan={"target_sections": ["Rule 86A"]},
+        allow_snippet_fallback=True,
+    )
+    assert fallback_ok is True
+    assert "snippet fallback" in reason
