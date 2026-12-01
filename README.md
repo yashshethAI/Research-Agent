@@ -125,7 +125,7 @@ copy .env.example .env   # Linux/macOS: cp .env.example .env
 | `RESEARCH_LLM_MAX_TOKENS` | Max tokens for Query Planner LLM | `700` |
 | `RESEARCH_LLM_REASONING_EFFORT` | Reasoning effort for Query Planner (`understand_query`) | `none` |
 | `ENABLE_ANSWER_VERIFICATION` | Call #3 audit mode (`risk_only`, `always`, `off`) | `risk_only` |
-| `VERIFY_AUTO_REPAIR` | Whether Call #3 triggers an auto-repair pass on `FAIL` | `false` |
+| `VERIFY_AUTO_REPAIR` | Whether Call #3 triggers an auto-repair pass on `FAIL` | `true` |
 | `VERIFY_LLM_MAX_TOKENS` | Max tokens for Call #3 JSON audit | `350` |
 | `SEARCH_PROVIDER` | Search adapter (`searxng` or `mock`) | `searxng` |
 | `SEARXNG_BASE_URL` | Base URL of local/private SearXNG instance | `http://localhost:8080` |

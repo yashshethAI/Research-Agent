@@ -35,6 +35,11 @@ _BARE_SRC_GROUP_RE = re.compile(r"(?<!\[)\[(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!
 _PAREN_SRC_GROUP_RE = re.compile(r"(?<!\])\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\)", re.IGNORECASE)
 _NOTIF_CITE_RE = re.compile(r"Notification\s+No\.?\s*(\d+/\d{4})", re.IGNORECASE)
 _CIRC_CITE_RE = re.compile(r"Circular\s+No\.?\s*(\d+/\d+/\d{4})", re.IGNORECASE)
+_TAXABILITY_QUERY_RE = re.compile(
+    r"\b(?:is\s+gst\s+(?:payable|applicable|leviable|exempt)|under\s+reverse\s+charge|"
+    r"rcm\s+applicable|liable\s+to\s+(?:pay\s+)?gst|taxable\s+under\s+gst)\b",
+    re.IGNORECASE,
+)
 
 
 async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
@@ -175,6 +180,16 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             audited_report,
         )
 
+        # Normalize [PERMITTED]/[NOT PERMITTED] -> [APPLICABLE]/[NOT APPLICABLE] on taxability/levy queries
+        if _TAXABILITY_QUERY_RE.search(state.query or ""):
+            audited_report = re.sub(
+                r"^(\*\*(?:Yes|No|Conditional[^*]*)\*\*)\s*\[(NOT\s+PERMITTED|PERMITTED(?:\s+SUBJECT\s+TO\s+CONDITIONS)?)\]",
+                lambda m: f"{m.group(1)} [{m.group(2).replace('PERMITTED', 'APPLICABLE')}]",
+                audited_report,
+                count=1,
+                flags=re.MULTILINE,
+            )
+
         # Verdict-reasoning structural consistency check
         verdict_match = _VERDICT_LINE_RE.search(audited_report)
         if verdict_match:
@@ -205,6 +220,10 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
         has_unverified_fallback = "unverified_fallback" in tiers_used
 
         notices: list[str] = []
+        if evidence_records and not any(e.get("fetch_status") == "fetched" for e in evidence_records):
+            notices.append(
+                "Note: Full statutory/portal pages could not be fetched (WAF/JS-SPA restrictions); this advisory relies on search snippets and should be verified directly via the linked URLs."
+            )
         if has_unverified_fallback:
             notices.append(
                 "Note: Primary official portals did not cover all points; fallback sources from the open web were consulted and should be cross-checked on CBIC/GST portals."
@@ -258,7 +277,11 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
                 unique_secondary += 1
 
         verify_status = (state.verification_result or {}).get("status", "")
-        verify_penalty = 20 if verify_status == "FAIL" else (5 if verify_status == "WARN" else 0)
+        verify_repaired = bool((state.verification_result or {}).get("repaired"))
+        verify_penalty = (
+            5 if (verify_status == "FAIL" and verify_repaired)
+            else (20 if verify_status == "FAIL" else (5 if verify_status == "WARN" else 0))
+        )
         score_components = {
             "unique_official_sources": unique_official,
             "unique_secondary_sources": unique_secondary,

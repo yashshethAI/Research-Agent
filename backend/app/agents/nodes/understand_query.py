@@ -71,7 +71,9 @@ def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
     keywords = " ".join(q_clean.split()[:8])
     litigation_signals = bool(
         re.search(
-            r"\b(?:court|tribunal|gstat|cestat|appeal|writ|stay|challenge|ultra\s+vires|validity|precedent)\b",
+            r"\b(?:court|tribunal|gstat|cestat|appeal|writ|stay|challenge|ultra\s+vires|validity|precedent|"
+            r"negative\s+blocking|general\s+clauses|saving\s+clause|omission\s+of|executive\s+notification|"
+            r"legislative\s+amendment|drc-03)\b",
             query,
             re.IGNORECASE,
         )
