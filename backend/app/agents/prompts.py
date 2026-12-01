@@ -24,6 +24,7 @@ JSON KEYS (keep flat and exact):
 - "target_sections": ONLY exact Section/Rule/Act strings explicitly mentioned in the query or 100% certain. NEVER invent or guess Notification or Circular numbers (if unsure, return []).
 - "needs_clarification": boolean.
   * NEVER ask the user what the law, effective date, or statutory amendment says—researching the law is YOUR job.
+  * NEVER ask about facts already stated in the query—including negative facts (e.g., "without any prior agreement", "no invoice-wise linkage", "goods not received", "unregistered supplier"). Treat stated negations ("without", "no", "not") as settled facts and answer directly.
   * NEVER set true for general statutory/legal-position questions (e.g. "What is the legal position on Section 16(4)...?") or if Conversation Context already shows a prior clarification prompt.
   * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, taxable vs. exempt outward supplies, Section 17(5) plant-and-machinery exclusions, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
   * NEVER set true for standard textbook or scenario questions (e.g., "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?")—answer directly with the eligible amount/rule and list the statutory conditions.
@@ -43,6 +44,7 @@ CLARIFICATION EXAMPLES:
 - Example E: "Incorrect GSTIN was reported in GSTR-1. How can it be corrected?" -> needs_clarification: false (explain current-period GSTR-1A vs. subsequent-period GSTR-1 amendment directly).
 - Example F: "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?" -> needs_clarification: false (answer directly with ₹1,80,000 conditional eligibility under Section 16(1)/(2) and state taxable-supply and Section 17(5) exclusions as conditions).
 - Example G: "A company pays ₹2 lakh monthly salary to its whole-time director with TDS under Section 192, plus ₹5 lakh annually as sitting fees. Is the entire remuneration exempt or does RCM apply?" -> needs_clarification: false (answer both components directly under Schedule III and Notification 13/2017-CT(R) / Circular 140/10/2020-GST, noting Section 192 vs. Section 194J treatment as a condition).
+- Example H: "In November 2026, my supplier gave me a post-supply discount without any prior agreement or invoice-wise linkage. Can they still issue a GST credit note to reduce taxable value?" -> needs_clarification: false (both facts—no prior agreement and no invoice-wise linkage—are already stated negatively; research Section 15(3) and Section 34 including any 2026 amendments and answer directly).
 
 Active Conversation Context:
 {context}

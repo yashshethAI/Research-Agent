@@ -20,6 +20,8 @@ def test_query_understanding_prompt_for_small_models():
     assert "standard textbook or scenario questions" in QUERY_UNDERSTANDING_PROMPT
     assert "speculative business-profile questions" in QUERY_UNDERSTANDING_PROMPT
     assert "Example F:" in QUERY_UNDERSTANDING_PROMPT
+    assert "Example H:" in QUERY_UNDERSTANDING_PROMPT
+    assert "negative facts" in QUERY_UNDERSTANDING_PROMPT
     assert "search_queries" in QUERY_UNDERSTANDING_PROMPT
     assert "time_range" in QUERY_UNDERSTANDING_PROMPT
 
