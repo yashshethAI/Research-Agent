@@ -25,11 +25,12 @@ It performs date-aware statutory research across official CBIC, GST Council, and
 
 ```
 ┌────────────────────────────────────────────────────────┐
-│               Layer A: Streamlit UI                    │
-│   - Chat interface & 6-stage SSE progress tracker      │
-│   - Engine Status & Connection Details sidebar         │
-│   - Tiered Evidence Panel & Confidence Score badge     │
-│   - Markdown advisory export                           │
+│           Layer A: React + TypeScript UI               │
+│   - Chat interface & 6-stage inline SSE tracker        │
+│   - Streaming / Standard mode toggle & live timer      │
+│   - Engine Status, Connection Details & Sessions       │
+│   - Inline Tiered Evidence Grid & Confidence badge     │
+│   - Markdown advisory copy & .md export                │
 └──────────────────────────┬─────────────────────────────┘
                            │ HTTP / SSE REST
 ┌──────────────────────────▼─────────────────────────────┐
@@ -76,6 +77,7 @@ Every answered applicability/eligibility query follows a concise, <30B-friendly 
 
 ### 1. Prerequisites
 - **Python 3.11+** (Tested on Python 3.12)
+- **Node.js 20+** and **npm** (for the React + TypeScript frontend)
 - **SearXNG instance** (e.g., local Docker container on `http://localhost:8080` with `json` format enabled) for live web search (`SEARCH_PROVIDER=mock` available for offline testing)
 - **Playwright Chromium** for JS-rendered GST portals (`playwright install chromium`)
 
@@ -182,12 +184,14 @@ uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 *Backend URL: `http://127.0.0.1:8000` (Swagger Docs: `http://127.0.0.1:8000/docs`)*
 
-### Terminal 2: Streamlit Dashboard
+### Terminal 2: React + TypeScript Frontend (Vite)
 ```powershell
-streamlit run frontend/app.py --server.port 8501
-# Linux/macOS shortcut: ./scripts/run_frontend.sh
+cd frontend
+npm install
+npm run dev
+# Linux/macOS shortcut from repo root: ./scripts/run_frontend.sh
 ```
-*Frontend URL: `http://localhost:8501`*
+*Frontend URL: `http://localhost:5173` (proxies `/api` to `http://127.0.0.1:8000`)*
 
 ---
 
@@ -247,12 +251,24 @@ Research-Agent/
 │       └── core/                       # Settings & correlated logging utilities
 │
 ├── frontend/
-│   ├── app.py                          # Streamlit chat & research dashboard
-│   ├── components/
-│   │   ├── sidebar.py                  # Engine status, connection details & sessions
-│   │   └── evidence_panel.py           # Expandable tiered source viewer & confidence score
-│   └── services/
-│       └── api_client.py               # FastAPI HTTP/SSE client
+│   ├── index.html                      # Vite HTML entrypoint
+│   ├── package.json                    # React 19, TypeScript, Vite dependencies
+│   ├── vite.config.ts                  # Dev server (:5173) & /api proxy to FastAPI
+│   └── src/
+│       ├── App.tsx                     # Chat workspace, banners & layout
+│       ├── components/
+│       │   ├── ChatMessage.tsx         # Inline advisory, live timer & action bar
+│       │   ├── Composer.tsx            # Input box, Streaming toggle & persona selector
+│       │   ├── EvidenceGrid.tsx        # Flat inline tiered source cards
+│       │   └── Sidebar.tsx             # Engine status, connection details & sessions
+│       ├── hooks/
+│       │   └── useChatController.ts    # Streaming/standard state, timer & hydration
+│       ├── services/
+│       │   └── api.ts                  # Typed REST + SSE ReadableStream client
+│       ├── types/
+│       │   └── api.ts                  # TypeScript API & SSE contracts
+│       └── utils/
+│           └── timing.ts               # Elapsed time formatting & persistence
 │
 ├── config/
 │   └── sources.yaml                    # 3-tier GST official & verified secondary registry

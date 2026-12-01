@@ -5,9 +5,6 @@ pydantic>=2.8.0
 pydantic-settings>=2.4.0
 python-multipart>=0.0.9
 
-# Streamlit Frontend
-streamlit>=1.38.0
-
 # LangGraph & LangChain Orchestration
 langgraph>=0.2.20
 langchain>=0.2.14
