@@ -29,7 +29,7 @@ def test_settings_default_values():
     assert s.MAX_SEARCH_RESULTS == 20
     assert s.MAX_FETCH_SOURCES == 8
     assert s.ENABLE_ANSWER_VERIFICATION == "risk_only"
-    assert s.VERIFY_AUTO_REPAIR is False
+    assert s.VERIFY_AUTO_REPAIR is True
     assert s.VERIFY_LLM_MAX_TOKENS == 350
 
 
@@ -93,6 +93,7 @@ def test_tiered_domains_and_authority_lookup():
     assert "taxmann.com" in s.verified_secondary_domains
     assert "taxsutra.com" in s.verified_secondary_domains
     assert "vinodkothari.com" in s.verified_secondary_domains
+    assert "indiankanoon.org" in s.verified_secondary_domains
 
     assert set(s.official_domains).issubset(set(s.allowed_domains))
     assert set(s.verified_secondary_domains).issubset(set(s.allowed_domains))

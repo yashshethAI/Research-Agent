@@ -226,6 +226,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
             status_upper = "WARN" if parsed.issues else "PASS"
 
         updated_report = draft
+        repaired = False
         has_critical = any((i.severity or "").upper() == "CRITICAL" for i in parsed.issues)
 
         if (status_upper == "FAIL" or has_critical) and parsed.issues:
@@ -256,6 +257,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
                     repaired_clean, _ = strip_thinking_tags(repaired_raw)
                     if repaired_clean.strip():
                         updated_report = repaired_clean.strip()
+                        repaired = True
                 except Exception as repair_err:
                     logger.warning(f"Verification auto-repair failed; appending audit banner instead: {repair_err}")
                     updated_report = draft.rstrip() + _format_audit_banner(status_upper, parsed.issues)
@@ -265,6 +267,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
         result_payload = {
             "status": status_upper,
             "mode": mode,
+            "repaired": repaired,
             "triggers": triggers,
             "issues": [i.model_dump() for i in parsed.issues],
         }

@@ -5,6 +5,7 @@ import logging
 import time
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlparse
 
 from backend.app.agents.state import ResearchState
 from backend.app.core.config import settings
@@ -55,6 +56,17 @@ _KNOWN_SPA_PATTERNS = (
 def _is_known_spa_url(url: str) -> bool:
     u_l = (url or "").lower()
     return any(pat in u_l for pat in _KNOWN_SPA_PATTERNS)
+
+
+def _resolve_doc_tier(url: str, fallback_tier: str) -> str:
+    """Resolves the actual authority tier of a URL from sources.yaml instead of stamping active_tier blindly."""
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return fallback_tier
+    real_tier, _, _ = settings.get_domain_authority_info(host)
+    if real_tier != "unverified_fallback":
+        return real_tier
+    return fallback_tier
 
 
 def _next_search_tier(current_tier: str) -> str | None:
@@ -165,7 +177,7 @@ async def _fetch_and_parse_candidates(
                     "title": hit.title or hit.url,
                     "text": hit.snippet,
                     "doc_type": "Search Snippet Fallback",
-                    "source_tier": active_tier,
+                    "source_tier": _resolve_doc_tier(hit.url, active_tier),
                     "fetch_status": "snippet_only",
                     "sha256_hash": f"snippet-{abs(hash(hit.url)) % 1000000:06d}",
                 })
@@ -213,7 +225,7 @@ async def _fetch_and_parse_candidates(
                         "title": hit.title or outcome.url,
                         "text": hit.snippet,
                         "doc_type": "Blocked Page Snippet Fallback",
-                        "source_tier": active_tier,
+                        "source_tier": _resolve_doc_tier(outcome.url, active_tier),
                         "fetch_status": "snippet_only",
                         "sha256_hash": outcome.sha256_hash,
                     })
@@ -226,7 +238,7 @@ async def _fetch_and_parse_candidates(
                     "title": extracted.get("title") or hit.title or outcome.url,
                     "text": (extracted.get("text") or "")[:150000],
                     "doc_type": doc_type,
-                    "source_tier": active_tier,
+                    "source_tier": _resolve_doc_tier(outcome.url, active_tier),
                     "fetch_status": "fetched",
                     "sha256_hash": outcome.sha256_hash,
                 })
@@ -240,7 +252,7 @@ async def _fetch_and_parse_candidates(
                     "title": hit.title or hit.url,
                     "text": hit.snippet,
                     "doc_type": "Parse Error Snippet Fallback",
-                    "source_tier": active_tier,
+                    "source_tier": _resolve_doc_tier(outcome.url, active_tier),
                     "fetch_status": "snippet_only",
                     "sha256_hash": outcome.sha256_hash,
                 })
@@ -421,7 +433,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
                             "title": rendered_extracted.get("title") or hit.title or outcome.url,
                             "text": rendered_text[:150000],
                             "doc_type": "JS-SPA Rendered (Playwright)",
-                            "source_tier": active_tier,
+                            "source_tier": _resolve_doc_tier(outcome.url, active_tier),
                             "fetch_status": "fetched",
                             "sha256_hash": rendered_doc.sha256_hash,
                         })
@@ -434,7 +446,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
                     "title": extracted.get("title") or hit.title or outcome.url,
                     "text": fallback_text,
                     "doc_type": "JS-SPA Shell (Snippet Only)",
-                    "source_tier": active_tier,
+                    "source_tier": _resolve_doc_tier(outcome.url, active_tier),
                     "fetch_status": "spa_shell",
                     "sha256_hash": outcome.sha256_hash,
                 })
@@ -452,13 +464,15 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         merged_evidence = [*state.evidence_records, *new_evidence]
 
         # 8. Sufficiency gate & tier escalation decision
+        next_tier = _next_search_tier(active_tier)
+        is_final_tier_pass = next_tier is None or state.retry_count >= settings.MAX_RESEARCH_RETRIES
         sufficient, feedback = is_evidence_sufficient(
             merged_evidence,
             query=effective_query,
             research_plan=state.research_plan,
+            allow_snippet_fallback=is_final_tier_pass,
         )
 
-        next_tier = _next_search_tier(active_tier)
         fetched_after = {e.get("url", "") for e in merged_evidence if e.get("url")}
         has_pool_for_next = bool(
             next_tier

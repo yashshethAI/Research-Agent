@@ -652,3 +652,45 @@ async def test_understand_query_handles_empty_clarification_question_and_skips_q
     assert out2["needs_clarification"] is False
     assert out2["clarification_prompt"] is None
     assert len(out2["search_queries"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_normalizes_taxability_tag_and_adds_snippet_notice():
+    state = ResearchState(
+        query="Is GST payable under Reverse Charge on salary paid to a Whole-Time Director under Section 192?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Circular 140/10/2020-GST",
+                "url": "https://www.cbic.gov.in/circular-140.pdf",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "snippet_only",
+                "section_or_rule": "Schedule III",
+                "excerpt": "Director salary with TDS under Section 192 falls under Schedule III.",
+                "verified": False,
+            }
+        ],
+        final_report="**No** [NOT PERMITTED]\n\n**Why No**\n- Excluded under Schedule III [SRC-001].",
+    )
+    out = await validate_citations_node(state)
+    assert "**No** [NOT APPLICABLE]" in out["final_report"]
+    assert "relies on search snippets" in out["final_report"]
+
+
+def test_heuristic_fallback_targets_case_law_for_rule_86a_negative_blocking():
+    from backend.app.agents.nodes.understand_query import _heuristic_fallback
+
+    plan = _heuristic_fallback(
+        "Can an officer block an Electronic Credit Ledger in excess of available ITC balance (negative blocking) under Rule 86A?",
+        "FY 2026-27",
+    )
+    assert any("high court" in q.lower() or "supreme court" in q.lower() for q in plan.search_queries)
+
+
+def test_resolve_doc_tier_preserves_secondary_tier_during_official_pass():
+    from backend.app.agents.nodes.retrieve_evidence import _resolve_doc_tier
+
+    assert _resolve_doc_tier("https://www.taxmann.com/post/blog/rule-86a", "official") == "verified_secondary"
+    assert _resolve_doc_tier("https://indiankanoon.org/doc/12345/", "official") == "verified_secondary"
+    assert _resolve_doc_tier("https://taxinformation.cbic.gov.in/rule86a.html", "official") == "official"
