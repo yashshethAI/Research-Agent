@@ -159,7 +159,6 @@ export function App() {
                   <ChatMessage
                     key={msg.id}
                     message={msg}
-                    conversationId={conversationId}
                     isGenerating={isLastGenerating}
                     liveElapsedMs={isLastGenerating ? liveElapsedMs : 0}
                     activeStageLabel={isLastGenerating ? activeStageLabel : undefined}

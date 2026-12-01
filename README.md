@@ -30,7 +30,7 @@ It performs date-aware statutory research across official CBIC, GST Council, and
 │   - Streaming / Standard mode toggle & live timer      │
 │   - Engine Status, Connection Details & Sessions       │
 │   - Inline Tiered Evidence Grid & Confidence badge     │
-│   - Markdown advisory copy & .md export                │
+│   - Markdown advisory copy                               │
 └──────────────────────────┬─────────────────────────────┘
                            │ HTTP / SSE REST
 ┌──────────────────────────▼─────────────────────────────┐

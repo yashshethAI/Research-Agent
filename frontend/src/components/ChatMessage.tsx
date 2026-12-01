@@ -5,7 +5,6 @@ import {
   Check,
   Clock,
   Copy,
-  Download,
   Loader2,
   Scale,
   User,
@@ -17,7 +16,6 @@ import { EvidenceGrid } from './EvidenceGrid';
 
 interface ChatMessageProps {
   message: ChatMessageType;
-  conversationId: string;
   isGenerating?: boolean;
   liveElapsedMs?: number;
   activeStageLabel?: string;
@@ -27,7 +25,6 @@ interface ChatMessageProps {
 
 export function ChatMessage({
   message,
-  conversationId,
   isGenerating = false,
   liveElapsedMs = 0,
   activeStageLabel,
@@ -41,12 +38,6 @@ export function ChatMessage({
   const durationMs = metadata.duration_ms;
   const stageTooltip = formatStageBreakdownTooltip(metadata.stage_timings);
   const evidence = metadata.evidence ?? [];
-  const canExport =
-    !isUser &&
-    !isGenerating &&
-    Boolean(message.content) &&
-    !message.content.startsWith('Error') &&
-    !metadata.needs_clarification;
 
   const handleCopy = async () => {
     try {
@@ -56,18 +47,6 @@ export function ChatMessage({
     } catch {
       // Ignore clipboard failures
     }
-  };
-
-  const handleDownload = () => {
-    const blob = new Blob([message.content], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `GST_Advisory_Explanation_${conversationId.slice(0, 8)}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   };
 
   if (isUser) {
@@ -183,12 +162,6 @@ export function ChatMessage({
               {copied ? <Check size={13} /> : <Copy size={13} />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
-            {canExport && (
-              <button type="button" className="action-btn" onClick={handleDownload}>
-                <Download size={13} />
-                <span>Download .md</span>
-              </button>
-            )}
           </div>
         )}
       </div>
