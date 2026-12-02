@@ -223,3 +223,93 @@ def test_sufficiency_allows_substantive_snippet_fallback_only_when_enabled():
     )
     assert fallback_ok is True
     assert "snippet fallback" in reason
+
+
+def test_extract_passages_retains_proviso_and_detects_effective_date():
+    from backend.app.tools.evidence_extractor import (
+        assess_evidence_requirements,
+        compile_relevant_evidence,
+        extract_relevant_passages,
+    )
+
+    rule138_text = (
+        "Rule 138. Information to be furnished prior to commencement of movement of goods.\n\n"
+        "(1) Every registered person who causes movement of goods of consignment value exceeding fifty thousand rupees "
+        "in relation to a supply or for reasons other than supply shall furnish information electronically in Part A of FORM GST EWB-01.\n\n"
+        + ("Standard portal transporter assignment workflow and procedural sub-steps for normal supplies. " * 22)
+        + "\n\nProvided also that where goods are sent by a principal located in one State or Union territory to a job worker "
+        "located in any other State or Union territory, the e-way bill shall be generated either by the principal or the job worker, "
+        "irrespective of the value of the consignment."
+    )
+
+    excerpt = extract_relevant_passages(
+        rule138_text,
+        query="Goods sent from Surat to a job worker in Mumbai worth ₹35,000. Is e-way bill mandatory?",
+        target_terms=["Rule 138(1)"],
+        max_total_chars=1300,
+    )
+    assert "irrespective of the value of the consignment" in excerpt
+
+    notif_text = (
+        "Notification No. 04/2026-Central Tax dated 26 October, 2026. "
+        "Self-invoicing IRN requirements for domestic RCM and import of services shall come into force on 1 January 2027."
+    )
+    recs = compile_relevant_evidence(
+        parsed_docs=[
+            {
+                "url": "https://www.cbic.gov.in/notif-04-2026.pdf",
+                "title": "Notification 04/2026-CT",
+                "text": notif_text,
+                "fetch_status": "fetched",
+                "sha256_hash": "hash-0426",
+            }
+        ],
+        query="Are RCM self-invoices subject to e-invoicing in December 2026?",
+        research_plan={
+            "target_sections": ["Rule 48(4)"],
+            "verification_requirements": ["effective date", "turnover threshold"],
+        },
+        tier="official",
+    )
+    assert recs[0]["document_date"] == "26 October, 2026"
+    assert recs[0]["effective_date"] == "1 January 2027"
+
+    undated_recs = compile_relevant_evidence(
+        parsed_docs=[
+            {
+                "url": "https://taxinformation.cbic.gov.in/rule48.html",
+                "title": "Rule 48",
+                "text": (
+                    "Rule 48(4) invoice generation applies to notified registered persons with aggregate turnover "
+                    "exceeding ₹5 crore under GST e-invoicing notifications for B2B supplies and export transactions."
+                ),
+                "fetch_status": "fetched",
+                "sha256_hash": "hash-r48-undated",
+            },
+            {
+                "url": "https://www.cbic.gov.in/faq-einvoice.pdf",
+                "title": "CBIC e-Invoicing FAQ",
+                "text": (
+                    "E-invoicing under Rule 48(4) covers B2B supplies when aggregate turnover exceeds ₹5 crore. "
+                    "Refer to GST portal advisories regarding recipient-generated RCM self-invoice clarifications."
+                ),
+                "fetch_status": "fetched",
+                "sha256_hash": "hash-faq-r48",
+            },
+        ],
+        query="Is e-invoicing applicable for RCM self-invoices in December 2026?",
+        research_plan={
+            "target_sections": ["Rule 48(4)"],
+            "verification_requirements": ["effective date"],
+        },
+        tier="official",
+    )
+    gap_check = assess_evidence_requirements(
+        undated_recs,
+        query="Is e-invoicing applicable for RCM self-invoices in December 2026?",
+        research_plan={"target_sections": ["Rule 48(4)"], "verification_requirements": ["effective date"]},
+    )
+    assert gap_check["sufficient"] is False
+    assert "effective_date" in gap_check["missing_requirements"]
+    assert gap_check["gap_queries"]
+

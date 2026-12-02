@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import time
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -12,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.app.agents.prompts import QUERY_UNDERSTANDING_PROMPT
 from backend.app.agents.state import ResearchState
+from backend.app.core.fiscal import get_indian_fiscal_calendar
 from backend.app.core.logging_utils import (
     make_node_error,
     make_trace_entry,
@@ -25,25 +25,27 @@ from backend.app.tools.evidence_extractor import normalize_llm_search_queries
 
 logger = logging.getLogger(__name__)
 
+_DIRECT_TAX_CUES_RE = re.compile(
+    r"\b(?:income\s*-?\s*tax|194q|393|cbdt|itat|traces|tdscpc|itr|ais|tis|direct\s+tax|section\s+194[a-z]?|tds\s+on\s+purchase)\b",
+    re.IGNORECASE,
+)
+_GST_CUES_RE = re.compile(
+    r"\b(?:gst|cgst|igst|sgst|utgst|cbic|gstr|itc|rcm|e-?way|e-?invoic|hsn|sac|input\s+tax\s+credit|job\s*work)\b",
+    re.IGNORECASE,
+)
+
 
 class _QueryPlanSchema(BaseModel):
     gst_topics: list[str] = Field(default_factory=list)
     financial_year: str = ""
     taxpayer_type: str = "Regular Registered Taxable Person"
     target_sections: list[str] = Field(default_factory=list)
+    verification_requirements: list[str] = Field(default_factory=list)
     needs_clarification: bool = False
     clarification_question: str = ""
     missing_facts: list[str] = Field(default_factory=list)
     search_queries: list[str] = Field(default_factory=list)
     time_range: str | None = None
-
-
-def _current_ist_calendar() -> tuple[str, str]:
-    ist_tz = timezone(timedelta(hours=5, minutes=30))
-    now = datetime.now(ist_tz)
-    date_str = now.strftime("%d %B %Y")
-    fy = f"FY {now.year}-{str(now.year + 1)[-2:]}" if now.month >= 4 else f"FY {now.year - 1}-{str(now.year)[-2:]}"
-    return date_str, fy
 
 
 def _extract_json_from_text(text: str) -> dict[str, Any]:
@@ -55,7 +57,16 @@ def _extract_json_from_text(text: str) -> dict[str, Any]:
     end = cleaned.rfind("}")
     if start != -1 and end != -1 and end > start:
         return json.loads(cleaned[start : end + 1])
-    raise ValueError("No JSON object found in LLM response")
+    raise ValueError("No JSON object found in query understanding response")
+
+
+def _build_default_requirements(query: str) -> list[str]:
+    reqs = ["governing statutory provision"]
+    if re.search(r"\b(?:crore|lakh|threshold|limit|cap|turnover|e-?way|e-?invoic|194q|393|₹|rs\.?)\b", query, re.IGNORECASE):
+        reqs.append("threshold and proviso/exception coverage")
+    if re.search(r"\b(?:2025|2026|2027|amendment|notification|effective|w\.e\.f|self-?invoice|194q|393|november|december|january|april)\b", query, re.IGNORECASE):
+        reqs.append("governing notification and effective date")
+    return reqs
 
 
 def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
@@ -69,31 +80,45 @@ def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
 
     q_clean = re.sub(r"[^\w\s()\-/]", " ", query).strip()
     keywords = " ".join(q_clean.split()[:8])
+    is_direct_tax = bool(_DIRECT_TAX_CUES_RE.search(query))
     litigation_signals = bool(
         re.search(
-            r"\b(?:court|tribunal|gstat|cestat|appeal|writ|stay|challenge|ultra\s+vires|validity|precedent|"
+            r"\b(?:court|tribunal|gstat|itat|cestat|appeal|writ|stay|challenge|ultra\s+vires|validity|precedent|"
             r"negative\s+blocking|general\s+clauses|saving\s+clause|omission\s+of|executive\s+notification|"
             r"legislative\s+amendment|drc-03)\b",
             query,
             re.IGNORECASE,
         )
     )
-    third_query = (
-        f"{' '.join(targets[:2]) or keywords} High Court Supreme Court GSTAT GST"
-        if litigation_signals
-        else f"{' '.join(targets[:2]) or keywords} CBIC notification threshold effective date"
-    )
-    queries = [
-        f"{keywords} CGST IGST statutory provision",
-        f"{' '.join(targets[:2]) or keywords} CBIC circular notification",
-        third_query,
-    ]
-    time_range = "year" if re.search(r"\b(?:latest|recent|this\s+year|2026)\b", query, re.IGNORECASE) else None
+    if is_direct_tax:
+        third_query = (
+            f"{' '.join(targets[:2]) or keywords} ITAT High Court Supreme Court"
+            if litigation_signals
+            else f"{' '.join(targets[:2]) or keywords} Section 393 Income-tax Act 2025 effective date"
+        )
+        queries = [
+            f"{keywords} Income-tax Act 2025 CBDT provision",
+            f"{' '.join(targets[:2]) or keywords} CBDT notification circular threshold",
+            third_query,
+        ]
+    else:
+        third_query = (
+            f"{' '.join(targets[:2]) or keywords} High Court Supreme Court GSTAT GST"
+            if litigation_signals
+            else f"{' '.join(targets[:2]) or keywords} CBIC notification threshold effective date"
+        )
+        queries = [
+            f"{keywords} CGST IGST statutory provision",
+            f"{' '.join(targets[:2]) or keywords} proviso exception CBIC circular",
+            third_query,
+        ]
+    time_range = "year" if re.search(r"\b(?:latest\s+updates?|recent\s+amendments?|this\s+month)\b", query, re.IGNORECASE) else None
 
     return _QueryPlanSchema(
-        gst_topics=targets[:3] or ["GST Statutory Provision"],
+        gst_topics=targets[:3] or (["Income Tax TDS"] if is_direct_tax else ["GST Statutory Provision"]),
         financial_year=fy,
         target_sections=targets,
+        verification_requirements=_build_default_requirements(query),
         search_queries=normalize_llm_search_queries(queries, max_queries=3),
         time_range=time_range,
     )
@@ -236,7 +261,7 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
                 "node_errors": errors,
             }
 
-        date_str, current_fy = _current_ist_calendar()
+        date_str, current_fy, _ = get_indian_fiscal_calendar()
         history_ctx, effective_query, already_clarified = _extract_active_exchange(messages, state.query)
         logger.info(
             f"Entering understand_query (query_len={len(state.query)}, history_msgs={len(messages)}, already_clarified={already_clarified})"
@@ -302,18 +327,24 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
                 continue
             filtered_targets.append(t_clean)
 
+        is_direct_tax = bool(_DIRECT_TAX_CUES_RE.search(effective_query))
+        is_gst = bool(_GST_CUES_RE.search(effective_query)) or not is_direct_tax
+
         if needs_clarification:
             clean_queries: list[str] = []
         else:
-            # Normalize queries deterministically (cap at 3) and inject missing target sections/threshold cues
+            # Normalize queries deterministically (cap at 3), reserving slot 3 for governing notification / effective date
             raw_queries = list(parsed_plan.search_queries or [])
             if filtered_targets:
                 primary_target = filtered_targets[0]
                 if raw_queries and not any(primary_target.lower() in q.lower() for q in raw_queries):
                     raw_queries[0] = f"{primary_target} {raw_queries[0]}"
-            if re.search(r"\b(?:crore|lakh|threshold|turnover|limit|e-?invoic)\b", effective_query, re.IGNORECASE):
-                if raw_queries and not any("notification" in q.lower() for q in raw_queries):
-                    raw_queries.append(f"{' '.join(filtered_targets[:1]) or 'GST'} notification threshold crore")
+            if is_direct_tax and re.search(r"\b194q\b", effective_query, re.IGNORECASE):
+                if not any("393" in q or "2025" in q for q in raw_queries):
+                    raw_queries.append("Section 393 Income-tax Act 2025 194Q notification effective date")
+            elif re.search(r"\b(?:crore|lakh|threshold|turnover|limit|e-?invoic|e-?way|job\s*work|self-?invoice|cancellation)\b", effective_query, re.IGNORECASE):
+                if raw_queries and not any("effective" in q.lower() or "notification" in q.lower() for q in raw_queries):
+                    raw_queries.append(f"{' '.join(filtered_targets[:1]) or 'GST'} notification effective date threshold")
 
             clean_queries = normalize_llm_search_queries(raw_queries, max_queries=3)
             if not clean_queries:
@@ -321,20 +352,31 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
 
         time_range = parsed_plan.time_range if parsed_plan.time_range in ("day", "week", "month", "year") else None
 
+        target_acts: list[str] = []
+        if is_gst:
+            target_acts.extend(["CGST Act, 2017", "IGST Act, 2017"])
+        if is_direct_tax:
+            target_acts.extend(["Income-tax Act, 2025", "Income-tax Act, 1961"])
+
+        verification_requirements = [
+            r.strip() for r in (parsed_plan.verification_requirements or []) if r and r.strip()
+        ] or _build_default_requirements(effective_query)
+
         extracted_facts = {
-            "gst_topics": parsed_plan.gst_topics or ["General GST Law"],
+            "gst_topics": parsed_plan.gst_topics or (["Direct Tax / TDS"] if is_direct_tax and not is_gst else ["General GST Law"]),
             "financial_year": parsed_plan.financial_year or current_fy,
             "taxpayer_type": parsed_plan.taxpayer_type or "Regular Registered Taxable Person",
             "effective_query": effective_query,
         }
         assumptions = [
-            f"Evaluated for {extracted_facts['financial_year']} under active Indian GST law.",
+            f"Evaluated for {extracted_facts['financial_year']} under active Indian tax law.",
             f"Assumed taxpayer status: {extracted_facts['taxpayer_type']}.",
         ]
         research_plan = {
-            "target_acts": ["CGST Act, 2017", "IGST Act, 2017"],
+            "target_acts": target_acts or ["CGST Act, 2017", "IGST Act, 2017"],
             "target_sections": filtered_targets,
             "target_rules": [s for s in filtered_targets if "rule" in s.lower()],
+            "verification_requirements": verification_requirements[:4],
             "search_intent_queries": clean_queries,
         }
 

@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import time
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -12,6 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from backend.app.agents.prompts import GST_RESEARCHER_SYSTEM_PROMPT, UNIFIED_GST_LEGAL_REASONING_PROMPT
 from backend.app.agents.state import ResearchState
 from backend.app.core.config import settings
+from backend.app.core.fiscal import get_indian_fiscal_calendar
 from backend.app.core.logging_utils import (
     make_node_error,
     make_trace_entry,
@@ -148,9 +148,9 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                     "if testing open-web fallback."
                 )
             no_evidence_report = (
-                "[FURTHER VERIFICATION REQUIRED]\n\n"
-                f"No verifiable GST sources could be retrieved across tier(s): `{tiers_tried}`.\n\n"
-                "- **Why no answer was generated**: Answering without retrieved official or secondary sources risks hallucinating GST rates, notifications, or court rulings.\n"
+                "**Further Verification Required**\n\n"
+                f"No verifiable statutory sources could be retrieved across tier(s): `{tiers_tried}`.\n\n"
+                "- **Why no answer was generated**: Answering without retrieved official or secondary sources risks hallucinating tax rates, notifications, or court rulings.\n"
                 f"{suggested_action}"
                 f"{err_section}"
             )
@@ -180,6 +180,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 f"  Title: {e.get('title')}\n"
                 f"  Authority: {e.get('authority')}\n"
                 f"  Provisions: {e.get('section_or_rule')}\n"
+                f"  Dates: Doc={e.get('document_date', 'Not Stated')} | Eff={e.get('effective_date', 'Not Stated')}\n"
                 f"  URL: {e.get('url')}\n"
                 f"  Excerpt:\n  \"\"\"{clipped_excerpt}\"\"\"\n"
             )
@@ -199,12 +200,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             f"Assumptions:\n{json.dumps(state.assumptions, indent=2)}"
         )
 
-        ist_tz = timezone(timedelta(hours=5, minutes=30))
-        now = datetime.now(ist_tz)
-        current_date_str = now.strftime("%d %B %Y")
-        current_year = now.year
-        current_fy = f"FY {current_year}-{str(current_year + 1)[-2:]}" if now.month >= 4 else f"FY {current_year - 1}-{str(current_year)[-2:]}"
-        preceding_fy = f"FY {current_year - 1}-{str(current_year)[-2:]}" if now.month >= 4 else f"FY {current_year - 2}-{str(current_year - 1)[-2:]}"
+        current_date_str, current_fy, preceding_fy = get_indian_fiscal_calendar()
 
         effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
         prompt = UNIFIED_GST_LEGAL_REASONING_PROMPT.format(

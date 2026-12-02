@@ -161,7 +161,9 @@ async def test_validate_citations_resolves_bare_and_parenthetical_src_refs():
 
     out = await validate_citations_node(state)
     report = out["final_report"]
-    assert "**No** [NOT PERMITTED]" in report
+    assert "**No**" in report
+    assert "[NOT PERMITTED]" not in report
+    assert "[NOT APPLICABLE]" not in report
     assert "([SRC-002](https://gstcouncil.gov.in/cir-185.pdf))" in report
     assert "[SRC-004](https://taxinformation.cbic.gov.in/rule142.html)" in report
     assert "Section 143 ([SRC-002](https://gstcouncil.gov.in/cir-185.pdf), [SRC-004](https://taxinformation.cbic.gov.in/rule142.html))" in report
@@ -264,7 +266,8 @@ async def test_synthesize_answer_blocks_llm_hallucination_on_zero_evidence(monke
         ],
     )
     out = await synthesize_answer_node(state)
-    assert "[FURTHER VERIFICATION REQUIRED]" in out["final_report"]
+    assert "**Further Verification Required**" in out["final_report"]
+    assert "[FURTHER VERIFICATION REQUIRED]" not in out["final_report"]
     assert "CAPTCHA" in out["final_report"]
 
 
@@ -443,7 +446,8 @@ async def test_validate_citations_flags_verdict_reasoning_mismatch():
         ),
     )
     out = await validate_citations_node(state)
-    assert "**No** [NOT PERMITTED]" in out["final_report"]
+    assert "**No**" in out["final_report"]
+    assert "[NOT PERMITTED]" not in out["final_report"]
     assert any("Verdict-Reasoning Mismatch" in c for c in out["citation_validation"]["unverified_claims"])
 
 
@@ -509,8 +513,66 @@ async def test_verify_answer_risk_gate_and_fail_banner(monkeypatch):
     )
     fail_out = await verify_answer_node(high_risk_state)
     assert fail_out["verification_result"]["status"] == "FAIL"
+    assert fail_out["verification_result"]["downgraded"] is True
+    assert fail_out["final_report"].startswith("**Further Verification Required**")
     assert "Verification Audit Alert" in fail_out["final_report"]
     assert "30th November" in fail_out["final_report"]
+
+    # 3. Rupee amount + job work triggers Call #3, repair succeeds, and recheck promotes PASS
+    captured_verify_prompts: list[str] = []
+
+    class _VerifyRepairThenPassLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def ainvoke(self, messages):
+            self.calls += 1
+            captured_verify_prompts.append(messages[1].content)
+            if self.calls == 1:
+                return SimpleNamespace(
+                    content=(
+                        '{"status": "FAIL", "issues": [{"claim": "No e-way bill required for ₹35,000", '
+                        '"severity": "CRITICAL", "source_id": "SRC-001", '
+                        '"correction": "3rd Proviso to Rule 138(1) mandates e-way bill irrespective of value for inter-state job work."}]}'
+                    )
+                )
+            return SimpleNamespace(content='{"status": "PASS", "issues": []}')
+
+    class _RepairStreamLLM:
+        async def astream(self, messages):
+            yield SimpleNamespace(
+                content="**Yes**\n\n**Why Yes**\n- Inter-State job work requires an e-way bill irrespective of ₹35,000 value under [Rule 138(1)](SRC-001)."
+            )
+
+    verifier_instance = _VerifyRepairThenPassLLM()
+    monkeypatch.setattr(settings, "VERIFY_AUTO_REPAIR", True)
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None, reasoning_effort=None: verifier_instance)
+    monkeypatch.setattr(llm_factory, "get_chat_model", lambda max_tokens=None, reasoning_effort=None: _RepairStreamLLM())
+
+    jobwork_state = ResearchState(
+        query="Goods sent from Surat to a job worker in Mumbai worth ₹35,000. Is e-way bill mandatory?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Rule 138(1)",
+                "url": "https://taxinformation.cbic.gov.in/rule138.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "Provided also that goods sent by principal in one State to job worker in another State require e-way bill irrespective of value.",
+            }
+        ],
+        final_report="**No**\n\n**Why No**\n- Value is ₹35,000 which is below ₹50,000 [SRC-001].",
+    )
+    repaired_out = await verify_answer_node(jobwork_state)
+    assert verifier_instance.calls == 2
+    assert repaired_out["verification_result"]["initial_status"] == "FAIL"
+    assert repaired_out["verification_result"]["status"] == "PASS"
+    assert repaired_out["verification_result"]["repaired"] is True
+    assert repaired_out["verification_result"]["rechecked"] is True
+    assert repaired_out["verification_result"]["downgraded"] is False
+    assert repaired_out["final_report"].startswith("**Yes**")
+    assert "Preceding Financial Year:" in captured_verify_prompts[0]
+    assert "Claim 1 [HEADLINE]" in captured_verify_prompts[0]
 
 
 @pytest.mark.asyncio
@@ -674,8 +736,64 @@ async def test_validate_citations_normalizes_taxability_tag_and_adds_snippet_not
         final_report="**No** [NOT PERMITTED]\n\n**Why No**\n- Excluded under Schedule III [SRC-001].",
     )
     out = await validate_citations_node(state)
-    assert "**No** [NOT APPLICABLE]" in out["final_report"]
+    assert "**No**" in out["final_report"]
+    assert "[NOT PERMITTED]" not in out["final_report"]
+    assert "[NOT APPLICABLE]" not in out["final_report"]
     assert "relies on search snippets" in out["final_report"]
+    assert out["citation_validation"]["confidence_score"] <= 70
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_enforces_honest_confidence_caps():
+    # 1. Zero resolved Markdown links -> capped <= 65 even with 4 official sources
+    official_records = [
+        {
+            "source_id": f"SRC-00{i}",
+            "title": f"CBIC Notification {i}",
+            "url": f"https://www.cbic.gov.in/n{i}.pdf",
+            "authority": "CBIC",
+            "source_tier": "official",
+            "fetch_status": "fetched",
+            "section_or_rule": "Rule 138(1)",
+            "excerpt": "Official text.",
+            "sha256_hash": f"h{i}",
+            "verified": True,
+        }
+        for i in range(1, 5)
+    ]
+    unlinked_out = await validate_citations_node(
+        ResearchState(
+            query="Is e-way bill mandatory?",
+            evidence_records=official_records,
+            final_report="**No**\n\n- General ₹50,000 limit applies.",
+            verification_result={"status": "PASS", "repaired": False},
+        )
+    )
+    assert unlinked_out["citation_validation"]["links_resolved"] == 0
+    assert unlinked_out["citation_validation"]["confidence_score"] <= 65
+
+    # 2. SKIPPED_LOW_RISK even with links -> capped <= 78
+    skipped_out = await validate_citations_node(
+        ResearchState(
+            query="Is e-way bill mandatory?",
+            evidence_records=official_records,
+            final_report="**Yes**\n\n- Required under [Rule 138(1)](SRC-001).",
+            verification_result={"status": "SKIPPED_LOW_RISK", "repaired": False},
+        )
+    )
+    assert skipped_out["citation_validation"]["confidence_score"] <= 78
+
+    # 3. Unrepaired FAIL -> capped <= 45 and flagged Needs Review
+    failed_out = await validate_citations_node(
+        ResearchState(
+            query="Is e-way bill mandatory?",
+            evidence_records=official_records,
+            final_report="**Further Verification Required**\n\n- Required under [Rule 138(1)](SRC-001).",
+            verification_result={"status": "FAIL", "repaired": False, "downgraded": True},
+        )
+    )
+    assert failed_out["citation_validation"]["confidence_score"] <= 45
+    assert failed_out["citation_validation"]["validation_status"] == "Verification Failed / Needs Review"
 
 
 def test_heuristic_fallback_targets_case_law_for_rule_86a_negative_blocking():

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -16,11 +17,11 @@ from backend.app.core.logging_utils import (
     set_log_context,
 )
 from backend.app.tools.evidence_extractor import (
+    assess_evidence_requirements,
     compile_relevant_evidence,
     detect_bot_block,
     detect_error_or_404_page,
     detect_spa_shell,
-    is_evidence_sufficient,
     is_utility_or_homepage_url,
     normalize_llm_search_queries,
     rerank_search_results,
@@ -86,12 +87,22 @@ def _broaden_queries(queries: list[str]) -> list[str]:
     return normalize_llm_search_queries(broadened, max_queries=4)
 
 
+_DIRECT_TAX_QUERY_RE = re.compile(
+    r"\b(?:income\s*-?\s*tax|194q|393|cbdt|itat|traces|tdscpc|itr|ais|tis|direct\s+tax|section\s+194[a-z]?|tds\s+on\s+purchase)\b",
+    re.IGNORECASE,
+)
+
+
 def _add_tier_hint(query: str, tier: str) -> str:
     """Appends a light tier hint when site: operators are disabled and query lacks domain cues."""
     if settings.SEARXNG_USE_SITE_OPERATORS:
         return query
     q_l = query.lower()
     if tier == "official":
+        if _DIRECT_TAX_QUERY_RE.search(q_l):
+            if "cbdt" in q_l or "incometax" in q_l or "income tax" in q_l or "income-tax" in q_l:
+                return query
+            return f"{query} CBDT incometaxindia"
         if "cbic" in q_l or "gst" in q_l or "cgst" in q_l or "igst" in q_l:
             return query
         return f"{query} CBIC"
@@ -282,7 +293,11 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             queries = normalize_llm_search_queries([state.query], max_queries=2)
 
         allow_unverified = active_tier == "unverified_fallback"
+        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
         target_domains = settings.get_tier_domains(active_tier, max_domains=12)
+        if active_tier == "official" and _DIRECT_TAX_QUERY_RE.search(effective_query or ""):
+            dt_domains = ["incometaxindia.gov.in", "incometax.gov.in", "tdscpc.gov.in", "dor.gov.in", "itat.gov.in"]
+            target_domains = list(dict.fromkeys([*dt_domains, *target_domains]))[:12]
         attempted_tiers = list(state.attempted_tiers)
         if active_tier not in attempted_tiers:
             attempted_tiers.append(active_tier)
@@ -324,10 +339,17 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         early_stop_threshold = 5
 
         for idx, q in enumerate(queries):
+            is_gap_or_amendment_slot = bool(
+                re.search(
+                    r"\b(?:notification|effective|w\.e\.f|proviso|exception|amendment|circular|high court|supreme court|393|2025|2026)\b",
+                    q,
+                    re.IGNORECASE,
+                )
+            )
             substantive_hits = sum(1 for r in raw_hits if not is_utility_or_homepage_url(r.url))
-            if substantive_hits >= early_stop_threshold:
+            if substantive_hits >= early_stop_threshold and not is_gap_or_amendment_slot:
                 logger.info(
-                    f"Early stop: {substantive_hits} substantive hits already, skipping remaining queries"
+                    f"Early stop: {substantive_hits} substantive hits already, skipping redundant general query"
                 )
                 break
 
@@ -463,33 +485,54 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         )
         merged_evidence = [*state.evidence_records, *new_evidence]
 
-        # 8. Sufficiency gate & tier escalation decision
+        # 8. Requirement-aware sufficiency gate & targeted same-tier gap-fill or tier escalation
         next_tier = _next_search_tier(active_tier)
         is_final_tier_pass = next_tier is None or state.retry_count >= settings.MAX_RESEARCH_RETRIES
-        sufficient, feedback = is_evidence_sufficient(
+        assessment = assess_evidence_requirements(
             merged_evidence,
             query=effective_query,
             research_plan=state.research_plan,
             allow_snippet_fallback=is_final_tier_pass,
         )
+        sufficient = bool(assessment["sufficient"])
+        feedback = str(assessment["reason"])
+        gap_queries = list(assessment.get("gap_queries") or [])
 
-        fetched_after = {e.get("url", "") for e in merged_evidence if e.get("url")}
-        has_pool_for_next = bool(
-            next_tier
-            and any(
-                r.get("source_tier") == next_tier and r.get("url") not in fetched_after
-                for r in all_search_results
-            )
-        )
-        should_escalate = (
+        # Allow one targeted same-tier gap-fill before dropping to secondary commentary when a date/proviso is missing
+        prior_gap_attempted = "[gap_fill]" in (state.search_feedback or "")
+        do_same_tier_gap_fill = (
             not sufficient
-            and next_tier is not None
+            and active_tier == "official"
+            and bool(gap_queries)
+            and not prior_gap_attempted
             and state.retry_count < settings.MAX_RESEARCH_RETRIES
-            and (not rate_limited or has_pool_for_next)
+            and not rate_limited
         )
 
-        next_retry = state.retry_count + 1 if should_escalate else state.retry_count
-        next_queries = _broaden_queries(queries) if should_escalate else queries
+        if do_same_tier_gap_fill:
+            should_escalate = True
+            target_next_tier = active_tier
+            next_retry = state.retry_count + 1
+            next_queries = gap_queries[:3]
+            feedback = f"[gap_fill] {feedback}"
+        else:
+            fetched_after = {e.get("url", "") for e in merged_evidence if e.get("url")}
+            has_pool_for_next = bool(
+                next_tier
+                and any(
+                    r.get("source_tier") == next_tier and r.get("url") not in fetched_after
+                    for r in all_search_results
+                )
+            )
+            should_escalate = (
+                not sufficient
+                and next_tier is not None
+                and state.retry_count < settings.MAX_RESEARCH_RETRIES
+                and (not rate_limited or has_pool_for_next)
+            )
+            target_next_tier = next_tier if should_escalate else active_tier
+            next_retry = state.retry_count + 1 if should_escalate else state.retry_count
+            next_queries = _broaden_queries(queries) if should_escalate else queries
 
         dur = int((time.perf_counter() - t0) * 1000)
         summary = {
@@ -499,7 +542,8 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             "new_evidence": len(new_evidence),
             "total_evidence": len(merged_evidence),
             "sufficient": sufficient,
-            "escalate_to": next_tier if should_escalate else None,
+            "missing_requirements": assessment.get("missing_requirements", []),
+            "escalate_to": target_next_tier if should_escalate else None,
         }
         trace.append(make_trace_entry("retrieve_evidence", active_tier, "ok", dur, summary))
         logger.info(f"Completed retrieve_evidence ({active_tier}) in {dur}ms: {summary}")
@@ -512,7 +556,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             "attempted_queries": attempted_queries,
             "search_feedback": feedback,
             "should_refine_search": should_escalate,
-            "search_tier": next_tier if should_escalate else active_tier,
+            "search_tier": target_next_tier,
             "search_queries": next_queries,
             "retry_count": next_retry,
             "execution_trace": trace,

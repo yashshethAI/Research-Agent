@@ -171,6 +171,61 @@ official_sources:
       - "tgct.gov.in"
       - "rajasthantax.gov.in"
 
+  - id: cbdt_incometaxindia
+    name: "Income Tax Department (CBDT)"
+    base_url: "https://www.incometaxindia.gov.in"
+    authority: "Central Board of Direct Taxes (CBDT)"
+    priority: 2
+    document_types:
+      - "Income-tax Act (1961 & 2025), Rules, CBDT Circulars, Notifications, Forms, Challans & Press Releases"
+    domains:
+      - "incometaxindia.gov.in"
+      - "www.incometaxindia.gov.in"
+
+  - id: incometax_efiling
+    name: "Income Tax e-Filing Portal"
+    base_url: "https://www.incometax.gov.in"
+    authority: "Income Tax Department, Government of India"
+    priority: 2
+    document_types:
+      - "ITR Filing Guides, AIS/TIS, e-Pay Tax & Refund / Rectification Guidance"
+    domains:
+      - "incometax.gov.in"
+      - "www.incometax.gov.in"
+
+  - id: traces_tdscpc
+    name: "TRACES (TDS CPC)"
+    base_url: "https://www.tdscpc.gov.in"
+    authority: "TDS Centralized Processing Cell (CBDT TRACES)"
+    priority: 2
+    document_types:
+      - "TDS/TCS Reconciliation, Form 26AS, Form 16/16A & Challan Verification (1961 & 2025 Acts)"
+    domains:
+      - "tdscpc.gov.in"
+      - "www.tdscpc.gov.in"
+
+  - id: dor_mof
+    name: "Department of Revenue (Ministry of Finance)"
+    base_url: "https://dor.gov.in"
+    authority: "Department of Revenue, Ministry of Finance"
+    priority: 2
+    document_types:
+      - "Finance Acts, Policy-Level Direct & Indirect Tax Directory & Administrative Orders"
+    domains:
+      - "dor.gov.in"
+      - "www.dor.gov.in"
+
+  - id: itat_portal
+    name: "Income Tax Appellate Tribunal (ITAT)"
+    base_url: "https://www.itat.gov.in"
+    authority: "Income Tax Appellate Tribunal (ITAT)"
+    priority: 2
+    document_types:
+      - "ITAT Tribunal Orders, Pronouncements, Cause Lists & Appeal Procedures"
+    domains:
+      - "itat.gov.in"
+      - "www.itat.gov.in"
+
 # Tier 2: Verified Unofficial & Institutional Reliable Sources (Fallback 1)
 verified_secondary_sources:
   - id: icai_idtc
@@ -295,13 +350,13 @@ unverified_fallback_policy:
 authority_hierarchy:
   - "Constitution of India"
   - "Supreme Court of India"
-  - "CGST / IGST / UTGST / SGST Acts (Statutory Enactments)"
+  - "CGST / IGST / UTGST / SGST Acts & Income-tax Acts (1961 & 2025) (Statutory Enactments)"
   - "Jurisdictional High Court Judgments"
   - "Other High Courts Judgments"
-  - "GST Appellate Tribunal (GSTAT)"
-  - "CGST / IGST Rules (Subordinate Legislation)"
-  - "Statutory Notifications (CBIC / Central & State Governments)"
-  - "CBIC Circulars / Instructions (Binding on Department)"
+  - "GST Appellate Tribunal (GSTAT) & Income Tax Appellate Tribunal (ITAT)"
+  - "CGST / IGST / Income-tax Rules (Subordinate Legislation)"
+  - "Statutory Notifications (CBIC / CBDT / Central & State Governments)"
+  - "CBIC & CBDT Circulars / Instructions (Binding on Department)"
   - "Appellate Authority for Advance Rulings (AAAR)"
   - "Authority for Advance Rulings (AAR)"
-  - "ICAI Indirect Taxes Committee Guidance"
+  - "ICAI Indirect Taxes & Direct Taxes Committee Guidance"

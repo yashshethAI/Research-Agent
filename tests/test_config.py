@@ -30,7 +30,7 @@ def test_settings_default_values():
     assert s.MAX_FETCH_SOURCES == 8
     assert s.ENABLE_ANSWER_VERIFICATION == "risk_only"
     assert s.VERIFY_AUTO_REPAIR is True
-    assert s.VERIFY_LLM_MAX_TOKENS == 350
+    assert s.VERIFY_LLM_MAX_TOKENS == 1024
 
 
 def test_is_llm_configured_logic():
@@ -89,6 +89,13 @@ def test_tiered_domains_and_authority_lookup():
     assert "pib.gov.in" in s.official_domains
     assert "dgft.gov.in" in s.official_domains
     assert "icegate.gov.in" in s.official_domains
+    assert "incometaxindia.gov.in" in s.official_domains
+    assert "incometax.gov.in" in s.official_domains
+    assert "tdscpc.gov.in" in s.official_domains
+    assert "dor.gov.in" in s.official_domains
+    assert "itat.gov.in" in s.official_domains
+    assert s.get_domain_authority_info("incometaxindia.gov.in")[0] == "official"
+    assert s.get_domain_authority_info("tdscpc.gov.in")[0] == "official"
 
     assert "taxmann.com" in s.verified_secondary_domains
     assert "taxsutra.com" in s.verified_secondary_domains

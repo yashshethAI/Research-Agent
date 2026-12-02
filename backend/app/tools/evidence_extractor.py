@@ -18,9 +18,30 @@ _STOPWORDS = {
 
 _OPERATIVE_CUES = (
     "held that", "clarified", "provided that", "notwithstanding",
-    "w.e.f.", "effective from", "not entitled", "entitled to",
-    "liable to", "exempt from", "reverse charge", "time limit",
-    "retrospective", "sub-section", "explanation", "thirtieth day",
+    "irrespective of", "w.e.f.", "effective from", "with effect from", "shall come into force",
+    "not entitled", "entitled to", "liable to", "exempt from", "reverse charge",
+    "time limit", "retrospective", "sub-section", "explanation", "thirtieth day",
+)
+
+_PROVISO_CHUNK_RE = re.compile(
+    r"\b(?:provided\s+(?:that|further\s+that|also\s+that)|irrespective\s+of|notwithstanding|proviso|unless)\b",
+    re.IGNORECASE,
+)
+_APPLICABILITY_OR_THRESHOLD_QUERY_RE = re.compile(
+    r"\b(?:mandatory|required|threshold|limit|cap|exempt|eligible|blocked|below|above|job\s*work|e-?way|inter-?state)\b",
+    re.IGNORECASE,
+)
+_PROVISO_GAP_QUERY_RE = re.compile(
+    r"\b(?:job\s*work|inter-?state|e-?way|below|threshold|limit|cap|cancellation|demo\s+vehicle|exempt|exception|proviso)\b",
+    re.IGNORECASE,
+)
+_DATE_OR_AMENDMENT_QUERY_RE = re.compile(
+    r"\b(?:effective|w\.e\.f|amendment|notification|self-?invoice|e-?invoic|194q|393|2025|2026|2027|recent|latest|update|november|december|january|april|cancellation)\b",
+    re.IGNORECASE,
+)
+_EFFECTIVE_EVIDENCE_CUE_RE = re.compile(
+    r"(?:w\.e\.f\.?|with\s+effect\s+from|effective\s+from|come\s+into\s+force|1(?:st)?\s+(?:january|april|november|december),?\s+202[567]|notification\s+no\.?\s*\d+/202[3-7])",
+    re.IGNORECASE,
 )
 
 _BOILERPLATE_CUES = (
@@ -60,13 +81,22 @@ _CONCRETE_THRESHOLD_RE = re.compile(
 )
 
 _GST_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "e-invoicing": ("irn", "invoice reference number", "rule 48(4)", "notification", "threshold", "crore"),
-    "einvoicing": ("irn", "invoice reference number", "rule 48(4)", "notification", "threshold", "crore"),
-    "e-invoice": ("irn", "invoice reference number", "rule 48(4)", "notification", "threshold", "crore"),
+    "e-invoicing": ("irn", "invoice reference number", "rule 48(4)", "10/2023", "5 crore", "self-invoice", "04/2026", "05/2026", "notification", "threshold", "crore"),
+    "einvoicing": ("irn", "invoice reference number", "rule 48(4)", "10/2023", "5 crore", "self-invoice", "04/2026", "05/2026", "notification", "threshold", "crore"),
+    "e-invoice": ("irn", "invoice reference number", "rule 48(4)", "10/2023", "5 crore", "self-invoice", "04/2026", "05/2026", "notification", "threshold", "crore"),
+    "e-way": ("rule 138", "rule 138(1)", "50,000", "fifty thousand", "job worker", "irrespective", "consignment"),
+    "eway": ("rule 138", "rule 138(1)", "50,000", "fifty thousand", "job worker", "irrespective", "consignment"),
+    "job": ("job worker", "rule 138(1)", "irrespective", "inter-state", "principal"),
     "itc": ("input", "tax", "credit"),
-    "rcm": ("reverse", "charge"),
+    "rcm": ("reverse", "charge", "section 49(4)", "section 2(82)", "rule 86", "electronic cash ledger", "circular 172", "self-invoice"),
     "zero-rated": ("export", "sez", "lut", "section 16"),
     "16(4)": ("november", "thirtieth", "16(5)", "16(6)"),
+    "cancellation": ("rule 20", "section 29", "reg-16", "05/2026", "08/2026"),
+    "discount": ("section 15(3)", "section 34", "commercial credit note", "03/2026"),
+    "demo": ("section 17(5)", "further supply", "circular 231", "motor vehicle"),
+    "194q": ("section 393", "income-tax act 2025", "50 lakh", "10 crore", "preceding financial year"),
+    "393": ("section 194q", "income-tax act 2025", "50 lakh", "10 crore", "preceding financial year"),
+    "refund": ("section 54", "rule 89(5)", "1,000", "circular 166", "capital goods", "electronic cash ledger"),
 }
 
 
@@ -214,7 +244,7 @@ def rerank_search_results(
         cit_hits = sum(1 for cit in citations if cit in haystack)
         overlap_score = (kw_hits * 1.2) + (cit_hits * 3.0)
 
-        # 3. Document quality signals
+        # 3. Document quality & bounded recency signal (for current/recent notifications & 2025 Act)
         url_lower = r.url.lower()
         doc_bonus = 0.0
         if url_lower.endswith(".pdf") or any(k in url_lower for k in ("circular", "notification", "judgment", "order", "act")):
@@ -223,6 +253,14 @@ def rerank_search_results(
             doc_bonus -= 5.0
         if len(url_lower.rstrip("/").split("/")) <= 3 and not r.snippet:
             doc_bonus -= 2.0
+        if not _HISTORICAL_QUERY_RE.search(query or ""):
+            if re.search(r"\b(?:2025|2026|2027)\b", haystack) and re.search(
+                r"\b(?:notification|circular|amendment|w\.e\.f|effective|income-?tax\s+act)\b",
+                haystack,
+            ):
+                doc_bonus += 1.2
+            if tier == "official" and re.search(r"\b(?:act|rule|notification|section\s+\d+)\b", haystack):
+                doc_bonus += 0.8
 
         # 4. Upstream search score contribution (bounded)
         upstream = min(max(float(r.score or 0.0), 0.0), 10.0) * 0.25
@@ -392,6 +430,7 @@ def extract_relevant_passages(
 
     keywords, citations = _extract_query_keywords(query, target_terms)
     wants_history = bool(_HISTORICAL_QUERY_RE.search(query or ""))
+    wants_proviso = bool(_APPLICABILITY_OR_THRESHOLD_QUERY_RE.search(query or ""))
     num_chunks = len(chunks)
 
     # Compute document frequency across chunks for BM25/IDF weighting
@@ -422,6 +461,7 @@ def extract_relevant_passages(
 
         cit_score = sum(4.0 for cit in citations if cit in ch_lower)
         cue_bonus = sum(0.8 for cue in _OPERATIVE_CUES if cue in ch_lower)
+        proviso_bonus = 1.5 if (wants_proviso and _PROVISO_CHUNK_RE.search(ch)) else 0.0
         boilerplate_penalty = sum(1.5 for bp in _BOILERPLATE_CUES if bp in ch_lower)
 
         # Demote CBIC bare-act amendment-history footnotes unless historical wording is requested
@@ -432,7 +472,7 @@ def extract_relevant_passages(
                 has_subclause = bool(re.search(r"^\s*\(\d+[a-z]?\)", ch, re.MULTILINE))
                 footnote_penalty = min(3.5, footnote_hits * (1.0 if has_subclause else 1.8))
 
-        total = bm25 + cit_score + cue_bonus - boilerplate_penalty - footnote_penalty
+        total = bm25 + cit_score + cue_bonus + proviso_bonus - boilerplate_penalty - footnote_penalty
         scored_chunks.append((total, idx))
 
     # Reserve short opening header (~200 chars) if not already in top chunks
@@ -445,7 +485,16 @@ def extract_relevant_passages(
     selected_indices: list[int] = []
     budget_used = 0 if positive_chunks[0][1] == 0 else len(opening_header) + 6
 
-    for _, idx in positive_chunks:
+    # On applicability/threshold queries, reserve second slot for highest-scoring proviso chunk if present
+    proviso_candidates = [
+        (score, idx) for score, idx in positive_chunks if _PROVISO_CHUNK_RE.search(chunks[idx])
+    ]
+    ordered_candidates = list(positive_chunks)
+    if wants_proviso and proviso_candidates and proviso_candidates[0] not in positive_chunks[:2]:
+        top_proviso = proviso_candidates[0]
+        ordered_candidates = [positive_chunks[0], top_proviso, *[c for c in positive_chunks if c not in (positive_chunks[0], top_proviso)]]
+
+    for _, idx in ordered_candidates:
         if idx in selected_indices:
             continue
         chunk_len = len(chunks[idx])
@@ -533,6 +582,16 @@ def _detect_document_date(text: str) -> str:
     return match.group(0) if match else "Date Not Stated in Extract"
 
 
+def _detect_effective_date(text: str) -> str:
+    match = re.search(
+        r"(?:w\.e\.f\.?|with\s+effect\s+from|effective\s+from|shall\s+come\s+into\s+force\s+(?:on|from))\s*[:\-]?\s*(?:the\s+)?"
+        r"(\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December),?\s+20\d{2}|\d{2}[./-]\d{2}[./-]20\d{2})",
+        (text or "")[:12000],
+        flags=re.IGNORECASE,
+    )
+    return match.group(1).strip() if match else "Effective Date Not Stated in Extract"
+
+
 def compile_relevant_evidence(
     parsed_docs: list[dict[str, Any]],
     query: str,
@@ -579,6 +638,7 @@ def compile_relevant_evidence(
         )
         legal_ref = _detect_legal_references(excerpt or full_text[:4000])
         doc_date = _detect_document_date(full_text)
+        eff_date = _detect_effective_date(full_text)
         is_verified = (fetch_status == "fetched") and (doc_tier != "unverified_fallback")
 
         records.append({
@@ -592,6 +652,7 @@ def compile_relevant_evidence(
             "section_or_rule": legal_ref,
             "excerpt": excerpt,
             "document_date": doc_date,
+            "effective_date": eff_date,
             "sha256_hash": doc_hash,
             "canonical_key": canonical_key,
             "verified": is_verified,
@@ -600,14 +661,14 @@ def compile_relevant_evidence(
     return records
 
 
-def is_evidence_sufficient(
+def assess_evidence_requirements(
     evidence_records: list[dict[str, Any]],
     query: str,
     research_plan: dict[str, Any] | None = None,
     min_sources: int | None = None,
     allow_snippet_fallback: bool = False,
-) -> tuple[bool, str]:
-    """Determines whether retrieved evidence is sufficient or should escalate to a fallback tier."""
+) -> dict[str, Any]:
+    """Assesses statutory sufficiency and identifies missing legal requirements (e.g. effective date, proviso) for targeted gap-fill."""
     threshold = min_sources if min_sources is not None else settings.MIN_OFFICIAL_SOURCES_SUFFICIENT
     usable = [
         e for e in evidence_records
@@ -627,14 +688,25 @@ def is_evidence_sufficient(
 
     if not usable and not snippet_usable:
         if evidence_records and all(e.get("fetch_status") == "spa_shell" for e in evidence_records):
-            return False, "Only JS-rendered SPA shells were returned; escalating source tier."
-        return False, "No full fetched documents with substantive text retrieved yet."
+            return {
+                "sufficient": False,
+                "reason": "Only JS-rendered SPA shells were returned; escalating source tier.",
+                "missing_requirements": ["full_text"],
+                "gap_queries": [],
+            }
+        return {
+            "sufficient": False,
+            "reason": "No full fetched documents with substantive text retrieved yet.",
+            "missing_requirements": ["full_text"],
+            "gap_queries": [],
+        }
 
     plan = research_plan or {}
     target_terms = [
         *(plan.get("target_sections") or []),
         *(plan.get("target_rules") or []),
     ]
+    verification_reqs = [str(r).lower() for r in (plan.get("verification_requirements") or [])]
     keywords, citations = _extract_query_keywords(query, target_terms)
     specific_keywords = [kw for kw in keywords if kw not in _GENERIC_QUERY_WORDS] or keywords
     query_wants_customs = any(k in (query or "").lower() for k in ("customs", "sez", "icegate", "dgft", "import", "export"))
@@ -643,10 +715,14 @@ def is_evidence_sufficient(
     seen_unique_keys: set[str] = set()
     has_delegating_only = False
     has_concrete_threshold = False
+    has_effective_date = False
+    has_proviso_text = False
+    has_official_relevant = False
+    has_direct_tax_2025 = False
 
     for rec in usable:
         text_l = f"{rec.get('title', '')} {rec.get('excerpt', '')}".lower()
-        if not query_wants_customs and "customs act" in text_l and "cgst" not in text_l and "igst" not in text_l:
+        if not query_wants_customs and "customs act" in text_l and "cgst" not in text_l and "igst" not in text_l and "income-tax" not in text_l:
             continue
         kw_matches = sum(1 for kw in specific_keywords if kw in text_l)
         cit_matches = sum(1 for cit in citations if _citation_matches_text(cit, text_l))
@@ -661,29 +737,91 @@ def is_evidence_sufficient(
             if dedup_key not in seen_unique_keys:
                 seen_unique_keys.add(dedup_key)
                 relevant_count += 1
+            if rec.get("source_tier") == "official":
+                has_official_relevant = True
             if _DELEGATING_RULE_RE.search(text_l):
                 has_delegating_only = True
             if _CONCRETE_THRESHOLD_RE.search(text_l):
                 has_concrete_threshold = True
+            eff_str = str(rec.get("effective_date") or "")
+            if (eff_str and "not stated" not in eff_str.lower()) or _EFFECTIVE_EVIDENCE_CUE_RE.search(text_l):
+                has_effective_date = True
+            if _PROVISO_CHUNK_RE.search(text_l):
+                has_proviso_text = True
+            if "income-tax act, 2025" in text_l or "section 393" in text_l or "393(" in text_l:
+                has_direct_tax_2025 = True
 
-    # If the user asked about a threshold/turnover/rate and official text only delegates to notifications
     if (
         _THRESHOLD_QUERY_RE.search(query or "")
         and has_delegating_only
         and not has_concrete_threshold
     ):
-        return False, (
-            "Retrieved rule/section delegates thresholds to Government notifications not yet matched; "
-            "continuing retrieval."
-        )
+        primary_target = (plan.get("target_sections") or [None])[0] or "GST"
+        return {
+            "sufficient": False,
+            "reason": (
+                "Retrieved rule/section delegates thresholds to Government notifications not yet matched; "
+                "continuing retrieval."
+            ),
+            "missing_requirements": ["threshold_notification"],
+            "gap_queries": [f"{primary_target} notification threshold crore effective date"],
+        }
+
+    primary_target = (plan.get("target_sections") or [None])[0] or " ".join(specific_keywords[:3]) or "GST"
+    missing_reqs: list[str] = []
+    gap_queries: list[str] = []
+
+    needs_date_check = bool(
+        _DATE_OR_AMENDMENT_QUERY_RE.search(query or "")
+        or any("date" in r or "notification" in r or "effective" in r for r in verification_reqs)
+    )
+    if needs_date_check and not has_effective_date:
+        missing_reqs.append("effective_date")
+        gap_queries.append(f"{primary_target} notification effective date w.e.f.")
+
+    needs_proviso_check = bool(
+        _PROVISO_GAP_QUERY_RE.search(query or "")
+        or any("proviso" in r or "exception" in r or "coverage" in r for r in verification_reqs)
+    )
+    if needs_proviso_check and not has_proviso_text:
+        missing_reqs.append("proviso_or_exception")
+        gap_queries.append(f"{primary_target} proviso exception irrespective")
+
+    if re.search(r"\b194q\b", query or "", re.IGNORECASE) and not has_direct_tax_2025:
+        missing_reqs.append("direct_tax_2025_mapping")
+        gap_queries.append("Section 393 Income-tax Act 2025 194Q effective date")
+
+    if relevant_count >= 1 and has_official_relevant and not missing_reqs and min_sources is None:
+        if relevant_count >= threshold or (has_concrete_threshold and has_effective_date):
+            return {
+                "sufficient": True,
+                "reason": f"Authoritative official evidence settled open requirements ({relevant_count} source(s)).",
+                "missing_requirements": [],
+                "gap_queries": [],
+            }
 
     if relevant_count >= threshold:
-        return True, f"Found {relevant_count} relevant unique full-text sources."
-    if relevant_count >= 1 and any(e.get("source_tier") == "official" for e in usable):
-        # Single strong official match with clear citation hit is often enough if threshold=1,
-        # otherwise escalate once to check secondary sources when threshold >= 2.
-        if threshold <= 1:
-            return True, "Found authoritative official statutory match."
+        if missing_reqs and not allow_snippet_fallback:
+            return {
+                "sufficient": False,
+                "reason": f"Open requirement(s) unresolved ({', '.join(missing_reqs)}); running targeted gap-fill.",
+                "missing_requirements": missing_reqs,
+                "gap_queries": normalize_llm_search_queries(gap_queries, max_queries=3),
+            }
+        return {
+            "sufficient": True,
+            "reason": f"Found {relevant_count} relevant unique full-text sources.",
+            "missing_requirements": missing_reqs,
+            "gap_queries": [],
+        }
+
+    if relevant_count >= 1 and has_official_relevant and threshold <= 1 and not missing_reqs:
+        return {
+            "sufficient": True,
+            "reason": "Found authoritative official statutory match.",
+            "missing_requirements": [],
+            "gap_queries": [],
+        }
 
     if allow_snippet_fallback and snippet_usable:
         snippet_relevant = 0
@@ -697,12 +835,40 @@ def is_evidence_sufficient(
                     seen_unique_keys.add(dedup_key)
                     snippet_relevant += 1
         if relevant_count + snippet_relevant >= min(1, threshold):
-            return True, (
-                f"Proceeding with {relevant_count} full-text + {snippet_relevant} substantive "
-                "Tier 1/2 snippet fallback source(s)."
-            )
+            return {
+                "sufficient": True,
+                "reason": (
+                    f"Proceeding with {relevant_count} full-text + {snippet_relevant} substantive "
+                    "Tier 1/2 snippet fallback source(s)."
+                ),
+                "missing_requirements": missing_reqs,
+                "gap_queries": [],
+            }
 
-    return False, (
-        f"Only {relevant_count} relevant unique full-text source(s) matched (need {threshold}); "
-        "escalating to fallback tier."
+    return {
+        "sufficient": False,
+        "reason": (
+            f"Only {relevant_count} relevant unique full-text source(s) matched (need {threshold}); "
+            "escalating to fallback tier."
+        ),
+        "missing_requirements": missing_reqs,
+        "gap_queries": normalize_llm_search_queries(gap_queries, max_queries=3),
+    }
+
+
+def is_evidence_sufficient(
+    evidence_records: list[dict[str, Any]],
+    query: str,
+    research_plan: dict[str, Any] | None = None,
+    min_sources: int | None = None,
+    allow_snippet_fallback: bool = False,
+) -> tuple[bool, str]:
+    """Determines whether retrieved evidence is sufficient or should escalate/gap-fill."""
+    assessment = assess_evidence_requirements(
+        evidence_records=evidence_records,
+        query=query,
+        research_plan=research_plan,
+        min_sources=min_sources,
+        allow_snippet_fallback=allow_snippet_fallback,
     )
+    return bool(assessment["sufficient"]), str(assessment["reason"])
