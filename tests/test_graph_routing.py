@@ -156,12 +156,12 @@ async def test_validate_citations_resolves_bare_and_parenthetical_src_refs():
                 "verified": True,
             },
         ],
-        final_report="**No** ([NOT PERMITTED])\n- Timeline applies (SRC-002).\n- Reply via DRC-01A [SRC-004], [SRC-002, SRC-004], or [Section 143](SRC-002, SRC-004).",
+        final_report="**No**\n- Timeline applies (SRC-002).\n- Reply via DRC-01A [SRC-004], [SRC-002, SRC-004], or [Section 143](SRC-002, SRC-004).",
     )
 
     out = await validate_citations_node(state)
     report = out["final_report"]
-    assert "**No** [NOT PERMITTED]" in report
+    assert "**No**" in report
     assert "([SRC-002](https://gstcouncil.gov.in/cir-185.pdf))" in report
     assert "[SRC-004](https://taxinformation.cbic.gov.in/rule142.html)" in report
     assert "Section 143 ([SRC-002](https://gstcouncil.gov.in/cir-185.pdf), [SRC-004](https://taxinformation.cbic.gov.in/rule142.html))" in report
@@ -185,7 +185,7 @@ async def test_validate_citations_adds_secondary_tier_disclosure_when_official_m
                 "verified": True,
             }
         ],
-        final_report="**No** [NOT PERMITTED]\n\n**Why No**\n- Exempt under [Section 44](SRC-001).",
+        final_report="**No** — Exempt under [Section 44](SRC-001).",
     )
     out = await validate_citations_node(state)
     assert "Primary official portals did not return matching extracts" in out["final_report"]
@@ -264,7 +264,8 @@ async def test_synthesize_answer_blocks_llm_hallucination_on_zero_evidence(monke
         ],
     )
     out = await synthesize_answer_node(state)
-    assert "[FURTHER VERIFICATION REQUIRED]" in out["final_report"]
+    assert "**Further Verification Required**" in out["final_report"]
+    assert "[FURTHER VERIFICATION REQUIRED]" not in out["final_report"]
     assert "CAPTCHA" in out["final_report"]
 
 
@@ -405,9 +406,9 @@ async def test_validate_citations_resolves_label_comma_src_format():
             },
         ],
         final_report=(
-            "**Conditional (Yes, subject to conditions)** [PERMITTED SUBJECT TO CONDITIONS]\n\n"
-            "**Why Yes**\n- Approved seating > 13 persons [Section 17(5)(a), SRC-001].\n"
-            "**Why No**\n- General insurance blocked otherwise [Section 17(5)(ab), SRC-001, SRC-002]."
+            "**Yes, subject to conditions** — Eligibility depends on seating capacity and usage.\n\n"
+            "- Approved seating > 13 persons [Section 17(5)(a), SRC-001].\n"
+            "- General insurance blocked otherwise [Section 17(5)(ab), SRC-001, SRC-002]."
         ),
     )
 
@@ -417,34 +418,6 @@ async def test_validate_citations_resolves_label_comma_src_format():
     assert "Section 17(5)(ab) ([SRC-001](https://taxinformation.cbic.gov.in/section17.html), [SRC-002](https://www.taxmann.com/post/blog/sec17))" in report
     assert out["citation_validation"]["links_resolved"] == 3
     assert out["citation_validation"]["confidence_score"] >= 50
-
-
-@pytest.mark.asyncio
-async def test_validate_citations_flags_verdict_reasoning_mismatch():
-    state = ResearchState(
-        query="Is GST registration mandatory for every business?",
-        evidence_records=[
-            {
-                "source_id": "SRC-001",
-                "title": "Section 24",
-                "url": "https://taxinformation.cbic.gov.in/section24.html",
-                "authority": "CBIC",
-                "source_tier": "official",
-                "fetch_status": "fetched",
-                "section_or_rule": "Section 24",
-                "excerpt": "Compulsory registration categories.",
-                "sha256_hash": "hash-s24",
-                "verified": True,
-            }
-        ],
-        final_report=(
-            "**No** ([NOT PERMITTED])\n\n"
-            "**Why Yes**\n- Compulsory under [Section 24](SRC-001)."
-        ),
-    )
-    out = await validate_citations_node(state)
-    assert "**No** [NOT PERMITTED]" in out["final_report"]
-    assert any("Verdict-Reasoning Mismatch" in c for c in out["citation_validation"]["unverified_claims"])
 
 
 @pytest.mark.asyncio
@@ -655,7 +628,7 @@ async def test_understand_query_handles_empty_clarification_question_and_skips_q
 
 
 @pytest.mark.asyncio
-async def test_validate_citations_normalizes_taxability_tag_and_adds_snippet_notice():
+async def test_validate_citations_adds_snippet_notice():
     state = ResearchState(
         query="Is GST payable under Reverse Charge on salary paid to a Whole-Time Director under Section 192?",
         evidence_records=[
@@ -671,10 +644,10 @@ async def test_validate_citations_normalizes_taxability_tag_and_adds_snippet_not
                 "verified": False,
             }
         ],
-        final_report="**No** [NOT PERMITTED]\n\n**Why No**\n- Excluded under Schedule III [SRC-001].",
+        final_report="**No** — Excluded under Schedule III [SRC-001].",
     )
     out = await validate_citations_node(state)
-    assert "**No** [NOT APPLICABLE]" in out["final_report"]
+    assert "**No**" in out["final_report"]
     assert "relies on search snippets" in out["final_report"]
 
 

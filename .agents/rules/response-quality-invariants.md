@@ -6,7 +6,7 @@
 3. **Intent-Aware Sufficiency Gate**: Never stop retrieval purely because two URLs from the same rule/section passed `MIN_OFFICIAL_SOURCES_SUFFICIENT`. When a query asks about a numeric threshold, turnover limit, or rate and official hits only contain delegating rule language (`"as may be notified by the Government"`), escalate or run additional queries to fetch the governing notification.
 
 ## Response Accuracy & Verification
-4. **Verdict Tag Semantics & Consistency**: Reserve `[PERMITTED]` / `[NOT PERMITTED]` for whether a claim or action is allowed. Use `[APPLICABLE]` / `[NOT APPLICABLE]` / `[APPLICABLE SUBJECT TO CONDITIONS]` for taxability, levy, registration, and compliance applicability queries (never `[NOT PERMITTED]` for zero-rated or exempt supplies). Verify deterministically that the verdict matches `**Why Yes**` / `**Why No**` branches.
+4. **Direct Conclusion & Reasoning Alignment**: Open directly with the substantive answer without uppercase bracket tags (`[PERMITTED]`, `[APPLICABLE]`, etc.), and ensure the supporting bullets align with the stated conclusion without contradictory opposite-side sections.
 5. **Threshold & Date Fidelity**: Cross-check directional inequalities (`not more than 13 persons` vs `more than 13 persons`), effective dates, and substituted deadlines against retrieved excerpts via `verify_answer` (conditional risk-gated micro-audit with `reasoning_effort="none"`).
 6. **Universal Citation Link Resolution**: Post-generation citation audit in `validate_citations.py` must resolve `[Label](SRC-XXX)`, `[SRC-XXX]`, `(SRC-XXX)`, and `[Label, SRC-XXX]` patterns into verified URLs and strip ungrounded external links.
 

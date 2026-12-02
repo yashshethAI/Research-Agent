@@ -13,19 +13,6 @@ logger = logging.getLogger(__name__)
 
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _MD_MULTI_SRC_LINK_RE = re.compile(r"\[([^\]]+)\]\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})+)\)", re.IGNORECASE)
-_VERDICT_TAG_CHOICES = (
-    r"PERMITTED|NOT PERMITTED|PERMITTED SUBJECT TO CONDITIONS|"
-    r"APPLICABLE|NOT APPLICABLE|APPLICABLE SUBJECT TO CONDITIONS|"
-    r"FURTHER VERIFICATION REQUIRED"
-)
-_VERDICT_PAREN_TAG_RE = re.compile(
-    rf"^(\*\*(?:Yes|No|Conditional[^*]*|Further Verification Required)\*\*)\s*\(\[({_VERDICT_TAG_CHOICES})\]\)",
-    re.MULTILINE,
-)
-_VERDICT_LINE_RE = re.compile(
-    rf"^\*\*(?:Yes|No|Conditional[^*]*|Further Verification Required)\*\*\s*\[({_VERDICT_TAG_CHOICES})\]",
-    re.MULTILINE,
-)
 _SRC_REF_RE = re.compile(r"^(?:#|https?://)?(SRC-\d{3})$", re.IGNORECASE)
 _LABEL_SRC_GROUP_RE = re.compile(
     r"\[([^\]\n]+?),\s*(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!\()",
@@ -35,11 +22,6 @@ _BARE_SRC_GROUP_RE = re.compile(r"(?<!\[)\[(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!
 _PAREN_SRC_GROUP_RE = re.compile(r"(?<!\])\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\)", re.IGNORECASE)
 _NOTIF_CITE_RE = re.compile(r"Notification\s+No\.?\s*(\d+/\d{4})", re.IGNORECASE)
 _CIRC_CITE_RE = re.compile(r"Circular\s+No\.?\s*(\d+/\d+/\d{4})", re.IGNORECASE)
-_TAXABILITY_QUERY_RE = re.compile(
-    r"\b(?:is\s+gst\s+(?:payable|applicable|leviable|exempt)|under\s+reverse\s+charge|"
-    r"rcm\s+applicable|liable\s+to\s+(?:pay\s+)?gst|taxable\s+under\s+gst)\b",
-    re.IGNORECASE,
-)
 
 
 async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
@@ -145,7 +127,6 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             return f"{label} *(link unverified)*"
 
         audited_report = _MD_LINK_RE.sub(_audit_md_link, audited_report)
-        audited_report = _VERDICT_PAREN_TAG_RE.sub(r"\1 [\2]", audited_report)
 
         # Pass 1b: Convert [Section 17(5)(a), SRC-001] or [Label, SRC-001, SRC-002] into clickable links
         def _resolve_label_src_match(match: re.Match[str]) -> str:
@@ -179,31 +160,6 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             lambda m: f"({_resolve_src_list(m.group(1))})",
             audited_report,
         )
-
-        # Normalize [PERMITTED]/[NOT PERMITTED] -> [APPLICABLE]/[NOT APPLICABLE] on taxability/levy queries
-        if _TAXABILITY_QUERY_RE.search(state.query or ""):
-            audited_report = re.sub(
-                r"^(\*\*(?:Yes|No|Conditional[^*]*)\*\*)\s*\[(NOT\s+PERMITTED|PERMITTED(?:\s+SUBJECT\s+TO\s+CONDITIONS)?)\]",
-                lambda m: f"{m.group(1)} [{m.group(2).replace('PERMITTED', 'APPLICABLE')}]",
-                audited_report,
-                count=1,
-                flags=re.MULTILINE,
-            )
-
-        # Verdict-reasoning structural consistency check
-        verdict_match = _VERDICT_LINE_RE.search(audited_report)
-        if verdict_match:
-            verdict_tag = verdict_match.group(1).strip().upper()
-            has_why_yes = bool(re.search(r"\*\*Why Yes\*\*", audited_report))
-            has_why_no = bool(re.search(r"\*\*Why No\b", audited_report))
-            if verdict_tag in ("NOT PERMITTED", "NOT APPLICABLE") and has_why_yes and not has_why_no:
-                unverified_claims.append(
-                    f"Verdict-Reasoning Mismatch: Verdict says [{verdict_tag}] but body contains only 'Why Yes' reasoning."
-                )
-            elif verdict_tag in ("PERMITTED", "APPLICABLE") and has_why_no and not has_why_yes:
-                unverified_claims.append(
-                    f"Verdict-Reasoning Mismatch: Verdict says [{verdict_tag}] but body contains only 'Why No' reasoning."
-                )
 
         # Dynamically check cited Notification & Circular numbers against retrieved evidence corpus
         for num in dict.fromkeys(_NOTIF_CITE_RE.findall(audited_report)):

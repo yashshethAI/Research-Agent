@@ -148,7 +148,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                     "if testing open-web fallback."
                 )
             no_evidence_report = (
-                "[FURTHER VERIFICATION REQUIRED]\n\n"
+                "**Further Verification Required**\n\n"
                 f"No verifiable GST sources could be retrieved across tier(s): `{tiers_tried}`.\n\n"
                 "- **Why no answer was generated**: Answering without retrieved official or secondary sources risks hallucinating GST rates, notifications, or court rulings.\n"
                 f"{suggested_action}"

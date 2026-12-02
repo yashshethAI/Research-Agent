@@ -30,11 +30,17 @@ def test_unified_gst_legal_reasoning_prompt_structure():
     """Verify flexible plain-English bullet instructions, temporal anchors, and SRC-ID linking."""
     assert "clean bullet points" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Do NOT pad answers or force a fixed number of bullets" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Direct Verdict" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Why Yes" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Why No" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Do NOT add a follow-up `Why No` section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Do NOT add a follow-up `Why Yes` section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Lead Directly With the Answer" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "without uppercase status tags" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "contradictory or forced opposite-side section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Direct Verdict" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Why Yes" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Why No" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[PERMITTED]" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[NOT PERMITTED]" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[APPLICABLE]" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[NOT APPLICABLE]" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "[FURTHER VERIFICATION REQUIRED]" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "STATUTORY DIRECTION & THRESHOLD FIDELITY" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{user_role}" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Never skip operative legal wordings" in UNIFIED_GST_LEGAL_REASONING_PROMPT
@@ -54,10 +60,7 @@ def test_unified_gst_legal_reasoning_prompt_structure():
 
     assert "Section 9(1) vs 15(5)" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "183/15/2022" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "[APPLICABLE]" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "[NOT APPLICABLE]" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Which tax is applicable?" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Key Statutory Exceptions" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "OPERATIVE TEXT VS AMENDMENT FOOTNOTES" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{advisory}" in VERIFY_ANSWER_PROMPT
     assert FINAL_ANSWER_MEMORANDUM_PROMPT == UNIFIED_GST_LEGAL_REASONING_PROMPT

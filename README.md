@@ -57,17 +57,17 @@ It performs date-aware statutory research across official CBIC, GST Council, and
 1. **`understand_query`** *(LLM Call #1 via `research_llm_factory`)*: Loads active conversation context, detects clarification replies vs. topic switches, classifies GST topics/FY/sections, triggers one-shot clarification if essential client facts are missing, or generates sanitized search queries (with deterministic heuristic fallback).
 2. **`retrieve_evidence`**: Searches `official` domains first via SearXNG (or `mock` in offline tests), reranks hits, fetches static HTML/PDFs via SSRF-safe HTTPX and JS-SPAs via Playwright, extracts BM25/IDF-weighted passages (`SRC-001`, `SRC-002`, ...), and escalates to `verified_secondary` / `unverified_fallback` if the sufficiency gate fails.
 3. **`synthesize_answer`** *(LLM Call #2 via `llm_factory`)*: Formats setup/clarification/zero-evidence guidance or synthesizes a concise plain-English advisory strictly grounded in retrieved `SRC-XXX` excerpts.
-4. **`verify_answer`** *(LLM Call #3 — risk-gated)*: Evaluates risk triggers (`amendment_footnote_cues`, `numeric_or_date_claims`, `no_official_source`, `missing_provision_disclaimer`, `verdict_branch_mismatch`) and runs a compact JSON audit against retrieved evidence when triggered (`ENABLE_ANSWER_VERIFICATION=risk_only`).
-5. **`validate_citations`**: Resolves all `SRC-XXX` links to verified URLs, strips fabricated external URLs, checks verdict tag vs. `Why Yes` / `Why No` reasoning consistency, cross-checks cited Notification/Circular numbers, and calculates `confidence_score`.
+4. **`verify_answer`** *(LLM Call #3 — risk-gated)*: Evaluates risk triggers (`amendment_footnote_cues`, `numeric_or_date_claims`, `no_official_source`, `missing_provision_disclaimer`) and runs a compact JSON audit against retrieved evidence when triggered (`ENABLE_ANSWER_VERIFICATION=risk_only`).
+5. **`validate_citations`**: Resolves all `SRC-XXX` links to verified URLs, strips fabricated external URLs, cross-checks cited Notification/Circular numbers, and calculates `confidence_score`.
 6. **`save_session`**: Atomically appends user/assistant turns to `data/conversations/{id}.jsonl` and saves `query.json`, `research_plan.json`, `search_results.json`, `evidence.json`, `answer.md`, and `metadata.json` under `data/research_sessions/{research_id}/`.
 
 ---
 
 ## Plain-English GST Advisory Format
 
-Every answered applicability/eligibility query follows a concise, <30B-friendly structure:
-- **Direct Verdict**: Opens with `**<Verdict>** [<TAG>]`, using `[PERMITTED]` / `[NOT PERMITTED]` / `[PERMITTED SUBJECT TO CONDITIONS]` (for claims/actions) or `[APPLICABLE]` / `[NOT APPLICABLE]` / `[APPLICABLE SUBJECT TO CONDITIONS]` (for tax levies/obligations), or `[FURTHER VERIFICATION REQUIRED]`.
-- **Focused Reasoning**: Crisp `**Why Yes**` and/or `**Why No (Exceptions / When Not Applicable)**` bullets grounded in active statutory wording, provisos, thresholds, and inline clickable citations.
+Every answered query follows a concise, <30B-friendly structure:
+- **Direct Answer First**: Opens directly on line 1 with the clear conclusion or specific answer without introductory filler or rigid status tags.
+- **Focused Reasoning**: Crisp bullets grounded in active statutory wording, provisos, thresholds, and inline clickable citations.
 - **Compliance / Procedural Bullets**: Added where applicable (forms, portals, timelines).
 - **Verification Alert & Confidence Score**: Appends a `Verification Audit Alert` banner if Call #3 flags discrepancies, alongside a deduplicated confidence score (`0–100`) and expandable tiered source cards in the UI.
 
