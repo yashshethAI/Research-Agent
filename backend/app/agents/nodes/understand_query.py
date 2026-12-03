@@ -22,6 +22,7 @@ from backend.app.core.logging_utils import (
 from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory, research_llm_factory
 from backend.app.storage.conversations import conversation_storage
 from backend.app.tools.evidence_extractor import normalize_llm_search_queries
+from backend.app.tools.statute_index import extract_section_and_rule_refs
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +61,7 @@ def _extract_json_from_text(text: str) -> dict[str, Any]:
 
 def _heuristic_fallback(query: str, current_fy: str) -> _QueryPlanSchema:
     """Fallback extraction when LLM JSON fails or transport errors occur."""
-    sections = re.findall(r"(?:Section|Sec\.?)\s*(\d+[A-Za-z]?(?:\([0-9a-zA-Z]+\))*)", query, re.IGNORECASE)
-    rules = re.findall(r"(?:Rule|R\.)\s*(\d+[A-Za-z]?(?:\([0-9a-zA-Z]+\))*)", query, re.IGNORECASE)
-    targets = [f"Section {s}" for s in dict.fromkeys(sections)] + [f"Rule {r}" for r in dict.fromkeys(rules)]
+    targets = extract_section_and_rule_refs(query)
 
     fy_match = re.search(r"\b(?:FY\s*)?20\d{2}[-–/]\d{2,4}\b", query, re.IGNORECASE)
     fy = fy_match.group(0) if fy_match else current_fy
@@ -276,8 +275,9 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             logger.error(f"LLM Call #1 transport/inference error: {llm_err}", exc_info=True)
             errors.append(make_node_error("understand_query", "llm_call", llm_err, research_llm_factory.base_url or ""))
 
+        heuristic_plan = _heuristic_fallback(effective_query, current_fy)
         if parsed_plan is None:
-            parsed_plan = _heuristic_fallback(effective_query, current_fy)
+            parsed_plan = heuristic_plan
 
         # Enforce one-shot clarification guard and prevent empty-prompt fallthrough
         needs_clarification = bool(parsed_plan.needs_clarification) and not already_clarified
@@ -289,9 +289,13 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             else:
                 needs_clarification = False
 
-        # Strip hallucinated Notification/Circular numbers from target_sections if absent from query
+        # _heuristic_fallback is the canonical source of query-stated sections, FY, and dates.
+        # LLM may append to target_sections only with items not already present in the query.
         query_lower = effective_query.lower()
-        filtered_targets: list[str] = []
+        query_compact = re.sub(r"\s+", "", query_lower)
+        filtered_targets: list[str] = list(heuristic_plan.target_sections)
+        seen_targets = {re.sub(r"\s+", "", t).lower() for t in filtered_targets}
+
         for t in parsed_plan.target_sections:
             t_clean = t.strip()
             if not t_clean:
@@ -300,6 +304,10 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
                 num in query_lower for num in re.findall(r"\d+/\d{4}", t_clean)
             ):
                 continue
+            t_compact = re.sub(r"\s+", "", t_clean).lower()
+            if t_compact in seen_targets or t_compact in query_compact:
+                continue
+            seen_targets.add(t_compact)
             filtered_targets.append(t_clean)
 
         if needs_clarification:
@@ -317,13 +325,13 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
 
             clean_queries = normalize_llm_search_queries(raw_queries, max_queries=3)
             if not clean_queries:
-                clean_queries = _heuristic_fallback(effective_query, current_fy).search_queries[:3]
+                clean_queries = heuristic_plan.search_queries[:3]
 
-        time_range = parsed_plan.time_range if parsed_plan.time_range in ("day", "week", "month", "year") else None
+        time_range = heuristic_plan.time_range if heuristic_plan.time_range in ("day", "week", "month", "year") else None
 
         extracted_facts = {
             "gst_topics": parsed_plan.gst_topics or ["General GST Law"],
-            "financial_year": parsed_plan.financial_year or current_fy,
+            "financial_year": heuristic_plan.financial_year or current_fy,
             "taxpayer_type": parsed_plan.taxpayer_type or "Regular Registered Taxable Person",
             "effective_query": effective_query,
         }

@@ -20,6 +20,7 @@ from backend.app.core.logging_utils import (
     strip_thinking_tags,
 )
 from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory, research_llm_factory
+from backend.app.tools.grounding import check_bullets_grounding, has_ungrounded_figure_or_date
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ def detect_verification_triggers(draft: str, evidence_records: list[dict[str, An
 
     if _FOOTNOTE_EVIDENCE_RE.search(evidence_text):
         triggers.append("amendment_footnote_cues")
-    if _NUMERIC_OR_DATE_CLAIM_RE.search(draft):
+    if has_ungrounded_figure_or_date(draft, evidence_records):
         triggers.append("numeric_or_date_claims")
     if not any(e.get("source_tier") == "official" for e in evidence_records):
         triggers.append("no_official_source")
@@ -136,7 +137,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
     trace = list(state.execution_trace)
 
     try:
-        mode = (settings.ENABLE_ANSWER_VERIFICATION or "risk_only").strip().lower()
+        mode = (settings.ENABLE_ANSWER_VERIFICATION or "deterministic").strip().lower()
         if (
             mode == "off"
             or state.llm_unconfigured_guidance
@@ -154,7 +155,47 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
             }
 
         draft = state.final_report
+        by_id: dict[str, dict[str, Any]] = {
+            (e.get("source_id") or "").upper(): e
+            for e in state.evidence_records
+            if e.get("source_id")
+        }
         triggers = detect_verification_triggers(draft, state.evidence_records)
+
+        if mode == "deterministic":
+            findings = check_bullets_grounding(draft, by_id)
+            det_issues = [
+                {
+                    "claim": item["bullet"],
+                    "severity": "MINOR",
+                    "source_id": ", ".join(item["src_ids"]),
+                    "correction": f"Ungrounded token(s): {', '.join(item['ungrounded'])}",
+                }
+                for item in findings
+            ]
+            det_status = "WARN" if det_issues else "PASS"
+            dur = int((time.perf_counter() - t0) * 1000)
+            trace.append(
+                make_trace_entry(
+                    "verify_answer",
+                    state.search_tier,
+                    "ok",
+                    dur,
+                    {"mode": mode, "status": det_status, "issues": len(det_issues)},
+                )
+            )
+            return {
+                "current_step": "verify_answer",
+                "verification_result": {
+                    "status": det_status,
+                    "mode": "deterministic",
+                    "repaired": False,
+                    "triggers": triggers,
+                    "issues": det_issues,
+                },
+                "execution_trace": trace,
+            }
+
         if mode == "risk_only" and not triggers:
             dur = int((time.perf_counter() - t0) * 1000)
             trace.append(
@@ -227,6 +268,8 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
 
         updated_report = draft
         repaired = False
+        structured_advisory = state.structured_advisory
+        post_repair_findings: list[dict[str, Any]] = []
         has_critical = any((i.severity or "").upper() == "CRITICAL" for i in parsed.issues)
 
         if (status_upper == "FAIL" or has_critical) and parsed.issues:
@@ -258,6 +301,18 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
                     if repaired_clean.strip():
                         updated_report = repaired_clean.strip()
                         repaired = True
+                        structured_advisory = None
+                        post_repair_findings = check_bullets_grounding(updated_report, by_id)
+                        if post_repair_findings:
+                            for item in post_repair_findings:
+                                parsed.issues.append(
+                                    _VerifyIssue(
+                                        claim=item["bullet"],
+                                        severity="MINOR",
+                                        source_id=", ".join(item["src_ids"]),
+                                        correction=f"Post-repair ungrounded token(s): {', '.join(item['ungrounded'])}",
+                                    )
+                                )
                 except Exception as repair_err:
                     logger.warning(f"Verification auto-repair failed; appending audit banner instead: {repair_err}")
                     updated_report = draft.rstrip() + _format_audit_banner(status_upper, parsed.issues)
@@ -270,6 +325,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
             "repaired": repaired,
             "triggers": triggers,
             "issues": [i.model_dump() for i in parsed.issues],
+            "post_repair_ungrounded": post_repair_findings,
         }
         dur = int((time.perf_counter() - t0) * 1000)
         trace.append(
@@ -286,6 +342,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
         return {
             "current_step": "verify_answer",
             "final_report": updated_report,
+            "structured_advisory": structured_advisory,
             "verification_result": result_payload,
             "execution_trace": trace,
             "node_errors": errors,

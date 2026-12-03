@@ -1,0 +1,4 @@
+id,question,expected_verdict,must_cite,notes,status
+GOLD-001,"What is the time limit for claiming Input Tax Credit under Section 16(4) for FY 2019-20 following insertion of Section 16(5)?",TBD,TBD,"Placeholder only — a qualified Chartered Accountant (CA) must validate expected_verdict and must_cite before changing status to validated.",draft
+GOLD-002,"Is GST payable under Reverse Charge Mechanism on sitting fees and salary paid to directors?",TBD,TBD,"Placeholder only — a qualified Chartered Accountant (CA) must validate expected_verdict and must_cite before changing status to validated.",draft
+GOLD-003,"Is e-invoicing mandatory when a registered taxpayer's aggregate turnover was ₹7 crore in a preceding financial year?",TBD,TBD,"Placeholder only — a qualified Chartered Accountant (CA) must validate expected_verdict and must_cite before changing status to validated.",draft

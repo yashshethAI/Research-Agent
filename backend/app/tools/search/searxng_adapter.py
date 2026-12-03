@@ -169,6 +169,19 @@ def _dedupe_www_domains(domains: list[str]) -> list[str]:
     return result
 
 
+def _is_official_domain_list(domains: list[str]) -> bool:
+    """Returns True when all given domains belong to Tier 1 official_domains."""
+    if not domains:
+        return False
+    official_set = {d.lower() for d in settings.official_domains}
+    return all(
+        d in official_set
+        or f"www.{d}" in official_set
+        or any(d.endswith("." + o) for o in official_set)
+        for d in domains
+    )
+
+
 class SearXNGSearchAdapter(BaseSearchProvider):
     """SearXNG search provider adapter restricted to official Indian GST legal domains."""
 
@@ -178,6 +191,7 @@ class SearXNGSearchAdapter(BaseSearchProvider):
         timeout: int | None = None,
         engines: str | None = None,
         use_site_operators: bool | None = None,
+        site_operators_official_only: bool | None = None,
         fallback_engines: str | None = None,
         cache_ttl_seconds: int | None = None,
         cache_dir: Path | None = None,
@@ -193,6 +207,11 @@ class SearXNGSearchAdapter(BaseSearchProvider):
         self.fallback_engine_groups = _parse_engine_groups(raw_fallback)
         self.use_site_operators = (
             use_site_operators if use_site_operators is not None else settings.SEARXNG_USE_SITE_OPERATORS
+        )
+        self.site_operators_official_only = (
+            site_operators_official_only
+            if site_operators_official_only is not None
+            else settings.SEARXNG_SITE_OPERATORS_OFFICIAL_ONLY
         )
         self.cache_ttl_seconds = (
             cache_ttl_seconds
@@ -222,15 +241,18 @@ class SearXNGSearchAdapter(BaseSearchProvider):
         return sorted(ordered, key=lambda eng: _engine_cooldown_until.get(eng or "__default__", 0.0))
 
     def _build_effective_queries(self, query: str, domains: list[str] | None) -> list[str]:
-        """Injects concise 'site:' domain filters when use_site_operators is True and query has none."""
-        if not self.use_site_operators:
-            return [query]
-
+        """Injects concise 'site:' domain filters according to site-operator configuration."""
         if "site:" in query.lower() or not domains:
             return [query]
 
         deduped = _dedupe_www_domains(domains)
         if not deduped:
+            return [query]
+
+        if self.site_operators_official_only:
+            if not _is_official_domain_list(deduped):
+                return [query]
+        elif not self.use_site_operators:
             return [query]
 
         if len(deduped) <= _DEFAULT_SINGLE_GROUP_LIMIT:
@@ -456,7 +478,7 @@ class SearXNGSearchAdapter(BaseSearchProvider):
                 return await self._query_single(client, q_str, time_range)
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            if self.use_site_operators and len(effective_queries) > 1:
+            if len(effective_queries) > 1:
                 first_results = await self._query_single(client, effective_queries[0], time_range)
                 if len(first_results) >= 5:
                     batch_results: list[list[SearchResult] | Exception] = [first_results]

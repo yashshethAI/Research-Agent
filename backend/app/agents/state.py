@@ -36,6 +36,7 @@ class ResearchState(BaseModel):
 
     # Compiled evidence & citation audit
     evidence_records: list[dict[str, Any]] = Field(default_factory=list)
+    structured_advisory: dict[str, Any] | None = None
     verification_result: dict[str, Any] = Field(default_factory=dict)
     citation_validation: dict[str, Any] = Field(default_factory=dict)
 

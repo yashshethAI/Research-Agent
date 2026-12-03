@@ -51,6 +51,7 @@ class ConfigStatusResponse(BaseModel):
     verified_secondary_domains_count: int = 0
     allow_unverified_fallback: bool = False
     search_use_site_operators: bool = False
+    search_site_operators_official_only: bool = False
     data_dir_writable: bool
 
 

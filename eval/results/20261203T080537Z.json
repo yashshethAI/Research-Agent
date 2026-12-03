@@ -1,0 +1,10 @@
+{
+  "timestamp": "2026-12-03T08:05:37.558436+00:00",
+  "mode": "live",
+  "csv_path": "C:\\agents\\Research-Agent\\eval\\gold_questions.csv",
+  "total_validated": 0,
+  "mean_retrieval_recall": null,
+  "verdict_accuracy": null,
+  "total_ungrounded_tokens": 0,
+  "rows": []
+}

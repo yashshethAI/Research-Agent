@@ -18,18 +18,19 @@ def test_settings_default_values():
     assert s.SEARXNG_TIMEOUT == 30
     assert s.MAX_RESEARCH_RETRIES == 2
     assert s.MIN_OFFICIAL_SOURCES_SUFFICIENT == 2
-    assert s.MAX_EVIDENCE_SOURCES_FOR_LLM == 5
+    assert s.MAX_EVIDENCE_SOURCES_FOR_LLM == 6
     assert s.ALLOW_UNVERIFIED_FALLBACK is False
     assert s.SEARXNG_ENGINES == "bing,yahoo"
     assert s.SEARXNG_FALLBACK_ENGINES == "duckduckgo,startpage;brave,mojeek"
     assert s.SEARXNG_USE_SITE_OPERATORS is False
+    assert s.SEARXNG_SITE_OPERATORS_OFFICIAL_ONLY is False
     assert s.SEARCH_CACHE_TTL_SECONDS == 3600
     assert s.MAX_SOURCE_SIZE_MB == 20
     assert s.SOURCE_CACHE_TTL_SECONDS == 21600
     assert s.MAX_SEARCH_RESULTS == 20
     assert s.MAX_FETCH_SOURCES == 8
-    assert s.ENABLE_ANSWER_VERIFICATION == "risk_only"
-    assert s.VERIFY_AUTO_REPAIR is True
+    assert s.ENABLE_ANSWER_VERIFICATION == "deterministic"
+    assert s.VERIFY_AUTO_REPAIR is False
     assert s.VERIFY_LLM_MAX_TOKENS == 350
 
 

@@ -783,3 +783,96 @@ async def test_retrieve_evidence_ignores_portal_utility_urls_for_early_stop(monk
     assert len(queries_called) == 2
     assert len(out["evidence_records"]) == 1
     assert out["evidence_records"][0]["url"] == "https://www.cbic.gov.in/notifications/einvoice-rule48.pdf"
+
+
+@pytest.mark.asyncio
+async def test_searxng_site_operators_official_only_per_tier(monkeypatch):
+    captured_queries: list[str] = []
+
+    def handler(url, params, headers):
+        captured_queries.append(params["q"])
+        return httpx.Response(200, json={"results": []})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: _FakeAsyncClient(handler, **kwargs))
+
+    # Flag OFF (default): no site: operators on any tier
+    adapter_off = SearXNGSearchAdapter(
+        base_url="http://localhost:8080",
+        use_site_operators=False,
+        site_operators_official_only=False,
+        cache_ttl_seconds=0,
+    )
+    await adapter_off.search("Section 16(4) ITC", domains=settings.get_tier_domains("official"))
+    await adapter_off.search("Section 16(4) ITC", domains=settings.get_tier_domains("verified_secondary"))
+    await adapter_off.search("Section 16(4) ITC", domains=settings.get_tier_domains("unverified_fallback"))
+    assert len(captured_queries) == 3
+    assert all("site:" not in q for q in captured_queries)
+
+    # Flag ON: site: restriction applied ONLY to official tier; other tiers unchanged
+    captured_queries.clear()
+    adapter_on = SearXNGSearchAdapter(
+        base_url="http://localhost:8080",
+        use_site_operators=False,
+        site_operators_official_only=True,
+        cache_ttl_seconds=0,
+    )
+    await adapter_on.search("Section 16(4) ITC", domains=settings.get_tier_domains("official"))
+    official_queries = list(captured_queries)
+    captured_queries.clear()
+
+    await adapter_on.search("Section 16(4) ITC", domains=settings.get_tier_domains("verified_secondary"))
+    secondary_queries = list(captured_queries)
+    captured_queries.clear()
+
+    await adapter_on.search("Section 16(4) ITC", domains=settings.get_tier_domains("unverified_fallback"))
+    fallback_queries = list(captured_queries)
+
+    assert len(official_queries) >= 1 and all("site:" in q for q in official_queries)
+    assert secondary_queries == ["Section 16(4) ITC"]
+    assert fallback_queries == ["Section 16(4) ITC"]
+
+
+@pytest.mark.asyncio
+async def test_retrieve_evidence_records_uncovered_sections_and_escalates(monkeypatch):
+    monkeypatch.setattr(settings, "SEARCH_PROVIDER", "searxng")
+    monkeypatch.setattr(settings, "SEARXNG_BASE_URL", "http://localhost:8080")
+    monkeypatch.setattr(settings, "MIN_OFFICIAL_SOURCES_SUFFICIENT", 1)
+
+    async def mock_search(self, query, domains=None, max_results=10, time_range=None):
+        return [
+            SearchResult(
+                title="Section 16 CGST Act",
+                url="https://taxinformation.cbic.gov.in/sec16.html",
+                snippet="Section 16(4) time limit",
+                domain="taxinformation.cbic.gov.in",
+                score=8.0,
+            )
+        ]
+
+    async def mock_fetch(url: str, allow_unverified: bool = False):
+        return FetchedDocument(
+            url=url,
+            content=b"<html><body><h1>Section 16(4)</h1><p>Section 16(4) of the CGST Act specifies 30th November as the ITC time limit for invoices and debit notes.</p></body></html>",
+            content_type="text/html",
+            status_code=200,
+            sha256_hash="sec16hash",
+            file_path="",
+        )
+
+    monkeypatch.setattr(SearXNGSearchAdapter, "search", mock_search)
+    monkeypatch.setattr(source_validator, "validate_url", lambda url, allow_unverified=False: (True, "ok"))
+    monkeypatch.setattr(safe_fetcher, "fetch", mock_fetch)
+
+    state = ResearchState(
+        query="Explain Section 16(4) and Rule 36(4) ITC rules",
+        research_plan={"target_sections": ["Section 16(4)", "Rule 36(4)"]},
+        search_queries=["Section 16(4) Rule 36(4) ITC"],
+        search_tier="official",
+        retry_count=0,
+    )
+    out = await retrieve_evidence_node(state)
+    assert out["should_refine_search"] is True
+    assert out["search_tier"] == "verified_secondary"
+    assert out["retry_count"] == 1
+    assert "Rule 36(4)" in (out["search_feedback"] or "")
+    assert out["execution_trace"][-1]["summary"]["uncovered_sections"] == ["Rule 36(4)"]

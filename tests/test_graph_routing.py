@@ -288,13 +288,22 @@ async def test_graph_execution_unconfigured_llm(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_synthesize_answer_caps_prompt_evidence_budget(monkeypatch):
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "MAX_EVIDENCE_SOURCES_FOR_LLM", 6)
     monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
     captured_prompts: list[str] = []
 
     class _StreamingAnswerLLM:
         async def astream(self, messages):
             captured_prompts.append(messages[1].content)
-            yield SimpleNamespace(content="- [PERMITTED] Exempt under [SRC-001].")
+            yield SimpleNamespace(
+                content=(
+                    '{"verdict": "PERMITTED", "verdict_family": "action", '
+                    '"why_yes": [{"text": "Exempt under Section 22.", "src": ["SRC-001"]}], '
+                    '"why_no": [], "compliance": []}'
+                )
+            )
 
     monkeypatch.setattr(llm_factory, "get_chat_model", lambda max_tokens=None: _StreamingAnswerLLM())
 
@@ -310,7 +319,7 @@ async def test_synthesize_answer_caps_prompt_evidence_budget(monkeypatch):
             "excerpt": "X" * 2200,
             "verified": True,
         }
-        for i in range(1, 6)
+        for i in range(1, 9)
     ]
     state = ResearchState(
         query="Is GST registration mandatory for Rs 18 lakh turnover in Gujarat?",
@@ -319,7 +328,10 @@ async def test_synthesize_answer_caps_prompt_evidence_budget(monkeypatch):
     out = await synthesize_answer_node(state)
     assert "[PERMITTED]" in out["final_report"]
     assert len(captured_prompts) == 1
-    assert 7500 <= captured_prompts[0].count("X") <= 8500
+    # 6 sources (MAX_EVIDENCE_SOURCES_FOR_LLM=6) * 1000-char excerpt cap = 6000 X's (plus prompt template X chars)
+    assert captured_prompts[0].count("X" * 1000) == 6
+    evidence_section = captured_prompts[0].split("Retrieved Evidence:")[1].split("Facts & Assumptions:")[0]
+    assert len(evidence_section.strip()) <= 9000
 
 
 @pytest.mark.asyncio
@@ -694,3 +706,318 @@ def test_resolve_doc_tier_preserves_secondary_tier_during_official_pass():
     assert _resolve_doc_tier("https://www.taxmann.com/post/blog/rule-86a", "official") == "verified_secondary"
     assert _resolve_doc_tier("https://indiankanoon.org/doc/12345/", "official") == "verified_secondary"
     assert _resolve_doc_tier("https://taxinformation.cbic.gov.in/rule86a.html", "official") == "official"
+
+
+@pytest.mark.asyncio
+async def test_advisory_renderer_verdicts_and_validate_citations_resolution():
+    from backend.app.agents.advisory_renderer import render_advisory
+
+    # Action family: PERMITTED, NOT_PERMITTED, CONDITIONAL
+    md_perm = render_advisory({
+        "verdict": "PERMITTED",
+        "verdict_family": "action",
+        "why_yes": [{"text": "ITC is allowed under Section 16(5).", "src": ["SRC-001"]}],
+        "why_no": [{"text": "Should not appear for PERMITTED.", "src": ["SRC-001"]}],
+        "compliance": [{"text": "Claim in GSTR-3B.", "src": ["SRC-001"]}],
+    })
+    assert md_perm.startswith("**Yes** [PERMITTED]")
+    assert "**Why Yes**" in md_perm
+    assert "**Why No" not in md_perm
+    assert "**Compliance & Procedural Notes**" in md_perm
+
+    md_not_perm = render_advisory({
+        "verdict": "NOT_PERMITTED",
+        "verdict_family": "action",
+        "why_yes": [{"text": "Should not appear.", "src": ["SRC-001"]}],
+        "why_no": [{"text": "Blocked under Section 17(5)(a).", "src": ["SRC-001"]}],
+        "compliance": [],
+    })
+    assert md_not_perm.startswith("**No** [NOT PERMITTED]")
+    assert "**Why No**" in md_not_perm
+    assert "**Why Yes**" not in md_not_perm
+
+    md_cond_levy = render_advisory({
+        "verdict": "CONDITIONAL",
+        "verdict_family": "levy",
+        "why_yes": [{"text": "RCM applies on sitting fees.", "src": ["SRC-001"]}],
+        "why_no": [{"text": "Salary with Section 192 TDS is excluded.", "src": ["SRC-001"]}],
+        "compliance": [],
+    })
+    assert md_cond_levy.startswith("**Conditional (Yes, subject to conditions)** [APPLICABLE SUBJECT TO CONDITIONS]")
+    assert "**Why Yes**" in md_cond_levy
+    assert "**Why No (Exceptions / When Not Applicable)**" in md_cond_levy
+
+    md_verif = render_advisory({
+        "verdict": "FURTHER_VERIFICATION",
+        "verdict_family": "levy",
+        "why_yes": [],
+        "why_no": [{"text": "Official notification text missing.", "src": ["SRC-001"]}],
+        "compliance": [],
+    })
+    assert md_verif.startswith("**Further Verification Required** [FURTHER VERIFICATION REQUIRED]")
+
+    # Verify validate_citations resolves [SRC-001] links produced by render_advisory
+    state = ResearchState(
+        query="Is ITC permitted under Section 16(5)?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "CGST Section 16",
+                "url": "https://taxinformation.cbic.gov.in/sec16.html",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 16(5)",
+                "excerpt": "Section 16(5) allows retrospective ITC.",
+                "verified": True,
+            }
+        ],
+        structured_advisory={
+            "verdict": "PERMITTED",
+            "verdict_family": "action",
+            "why_yes": [{"text": "ITC is allowed under Section 16(5).", "src": ["SRC-001"]}],
+            "why_no": [],
+            "compliance": [],
+        },
+        final_report=md_perm,
+    )
+    out = await validate_citations_node(state)
+    assert "https://taxinformation.cbic.gov.in/sec16.html" in out["final_report"]
+    assert out["citation_validation"]["links_resolved"] == 1
+    assert out["citation_validation"]["unverified_claims"] == []
+
+
+@pytest.mark.asyncio
+async def test_synthesize_answer_invalid_json_retries_and_falls_back_to_freetext(monkeypatch):
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    calls: list[str | None] = []
+
+    class _InvalidJsonLLM:
+        async def astream(self, messages):
+            yield SimpleNamespace(content="**Yes** [PERMITTED]\n\n**Why Yes**\n- Allowed under [SRC-001].")
+
+    def fake_get_chat_model(max_tokens=None, reasoning_effort=None):
+        calls.append(reasoning_effort)
+        return _InvalidJsonLLM()
+
+    monkeypatch.setattr(llm_factory, "get_chat_model", fake_get_chat_model)
+    state = ResearchState(
+        query="Is ITC allowed?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "CBIC Section 16",
+                "url": "https://taxinformation.cbic.gov.in/sec16.html",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "ITC is allowed.",
+            }
+        ],
+    )
+    out = await synthesize_answer_node(state)
+    assert calls == [None, "none"]
+    assert out["structured_advisory"] is None
+    assert "**Yes** [PERMITTED]" in out["final_report"]
+    assert any(err["substep"] == "json_parse" for err in out["node_errors"])
+
+
+def test_grounding_ungrounded_tokens_positive_and_negative():
+    from backend.app.tools.grounding import ungrounded_tokens
+
+    excerpts = [
+        "Vide Notification dated 30 November 2021, turnover threshold is Rs. 5 crore and tax rate is 18 per cent under Section 16(4) and Rule 48(4). Limit Rs. 1,80,000."
+    ]
+    # Positive grounding: normalized currency, commas, 'per cent' -> '%', ordinal day, Section/Rule
+    good_bullet = "Under Section 16(4) and Rule 48(4), turnover above ₹5 crore up to 30th November, 2021 attracts 18% on ₹180000."
+    assert ungrounded_tokens(good_bullet, excerpts) == []
+
+    # Negative grounding: fabricated amount, percentage, date, and section
+    bad_bullet = "Under Section 99(1), turnover above ₹20 crore by 15 August 2025 attracts 28%."
+    missing = ungrounded_tokens(bad_bullet, excerpts)
+    assert any("20 crore" in m for m in missing)
+    assert any("28%" in m for m in missing)
+    assert any("15 August 2025" in m for m in missing)
+    assert any("Section 99(1)" in m for m in missing)
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_removes_ungrounded_bullet_in_json_path():
+    from backend.app.agents.advisory_renderer import render_advisory
+
+    advisory = {
+        "verdict": "CONDITIONAL",
+        "verdict_family": "action",
+        "why_yes": [
+            {"text": "Allowed under Section 16(5) up to 30 November 2021.", "src": ["SRC-001"]},
+            {"text": "Hallucinated 25 crore threshold under Section 99(9).", "src": ["SRC-001"]},
+        ],
+        "why_no": [],
+        "compliance": [],
+    }
+    state = ResearchState(
+        query="Is ITC allowed under Section 16(5)?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Circular 211/5/2024",
+                "url": "https://www.cbic.gov.in/cir211.pdf",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "Section 16(5) allows ITC up to 30th November 2021.",
+                "verified": True,
+            }
+        ],
+        structured_advisory=advisory,
+        final_report=render_advisory(advisory),
+    )
+    out = await validate_citations_node(state)
+    assert "Allowed under Section 16(5)" in out["final_report"]
+    assert "Hallucinated 25 crore" not in out["final_report"]
+    assert "Citation Audit:" in out["final_report"]
+    assert len(out["citation_validation"]["unverified_claims"]) == 1
+    # Score: 1 official (30) + 1 fetched (8) - 1 unverified claim (10) = 28
+    assert out["citation_validation"]["confidence_score"] == 28
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_deterministic_mode_skips_llm_and_narrows_numeric_trigger(monkeypatch):
+    from backend.app.agents.nodes.verify_answer import (
+        detect_verification_triggers,
+        verify_answer_node,
+    )
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "deterministic")
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    def _no_llm(*args, **kwargs):
+        raise AssertionError("LLM must never be called in deterministic mode")
+
+    monkeypatch.setattr(llm_factory, "get_chat_model", _no_llm)
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", _no_llm)
+
+    evidence = [
+        {
+            "source_id": "SRC-001",
+            "title": "Rule 48(4)",
+            "url": "https://taxinformation.cbic.gov.in/rule48.html",
+            "source_tier": "official",
+            "fetch_status": "fetched",
+            "excerpt": "E-invoicing applies where aggregate turnover exceeds ₹5 crore.",
+        }
+    ]
+
+    # Grounded figure must NOT fire numeric_or_date_claims trigger
+    grounded_draft = "**Yes** [APPLICABLE]\n\n**Why Yes**\n- Applies above Rs. 5 crore [SRC-001]."
+    assert "numeric_or_date_claims" not in detect_verification_triggers(grounded_draft, evidence)
+
+    out_pass = await verify_answer_node(
+        ResearchState(query="E-invoice?", evidence_records=evidence, final_report=grounded_draft)
+    )
+    assert out_pass["verification_result"]["status"] == "PASS"
+    assert out_pass["verification_result"]["mode"] == "deterministic"
+
+    # Ungrounded figure MUST fire numeric_or_date_claims trigger and return WARN in deterministic mode
+    ungrounded_draft = "**Yes** [APPLICABLE]\n\n**Why Yes**\n- Applies above ₹50 crore [SRC-001]."
+    assert "numeric_or_date_claims" in detect_verification_triggers(ungrounded_draft, evidence)
+
+    out_warn = await verify_answer_node(
+        ResearchState(query="E-invoice?", evidence_records=evidence, final_report=ungrounded_draft)
+    )
+    assert out_warn["verification_result"]["status"] == "WARN"
+    assert len(out_warn["verification_result"]["issues"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_auto_repair_rechecks_grounding(monkeypatch):
+    from backend.app.agents.nodes.verify_answer import verify_answer_node
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "always")
+    monkeypatch.setattr(settings, "VERIFY_AUTO_REPAIR", True)
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    class _AuditFailLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"status": "FAIL", "issues": [{"claim": "10 crore", '
+                    '"severity": "CRITICAL", "source_id": "SRC-001", '
+                    '"correction": "Threshold is 5 crore."}]}'
+                )
+            )
+
+    class _RepairWithNewBadTokenLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content="**Yes** [APPLICABLE]\n\n**Why Yes**\n- Applies above ₹5 crore and under Section 99(9) [SRC-001]."
+            )
+
+    monkeypatch.setattr(
+        research_llm_factory,
+        "get_chat_model",
+        lambda max_tokens=None, reasoning_effort=None: _AuditFailLLM(),
+    )
+    monkeypatch.setattr(
+        llm_factory,
+        "get_chat_model",
+        lambda max_tokens=None, reasoning_effort=None: _RepairWithNewBadTokenLLM(),
+    )
+
+    state = ResearchState(
+        query="Is e-invoicing applicable?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Rule 48(4)",
+                "url": "https://taxinformation.cbic.gov.in/rule48.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "E-invoicing applies where aggregate turnover exceeds ₹5 crore.",
+            }
+        ],
+        structured_advisory={"verdict": "PERMITTED", "verdict_family": "levy", "why_yes": [], "why_no": [], "compliance": []},
+        final_report="**Yes** [APPLICABLE]\n\n**Why Yes**\n- Applies above ₹10 crore [SRC-001].",
+    )
+    out = await verify_answer_node(state)
+    assert out["verification_result"]["repaired"] is True
+    assert out["structured_advisory"] is None
+    assert len(out["verification_result"]["post_repair_ungrounded"]) == 1
+    assert "Section 99(9)" in out["verification_result"]["post_repair_ungrounded"][0]["ungrounded"]
+
+
+@pytest.mark.asyncio
+async def test_understand_query_runs_heuristics_when_llm_succeeds(monkeypatch):
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    class _PlannerLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"gst_topics": ["Input Tax Credit"], '
+                    '"financial_year": "FY 2099-00", '
+                    '"taxpayer_type": "Regular Registered Taxable Person", '
+                    '"target_sections": ["Section 16(4)", "Section 16(5)"], '
+                    '"needs_clarification": false, '
+                    '"clarification_question": "", '
+                    '"missing_facts": [], '
+                    '"search_queries": ["Section 16(4) FY 2019-20 ITC"], '
+                    '"time_range": "year"}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _PlannerLLM())
+
+    state = ResearchState(query="What is the Section 16(4) ITC position for FY 2019-20?")
+    out = await understand_query_node(state)
+
+    # FY and time_range come deterministically from _heuristic_fallback
+    assert out["extracted_facts"]["financial_year"] == "FY 2019-20"
+    assert out["search_time_range"] is None
+    # Section 16(4) from heuristic (no duplicate), Section 16(5) added by LLM because absent from query
+    assert out["research_plan"]["target_sections"] == ["Section 16(4)", "Section 16(5)"]

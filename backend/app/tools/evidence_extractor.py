@@ -373,22 +373,20 @@ def _clip_to_sentence_boundary(text: str, max_chars: int) -> str:
     return window.strip()
 
 
-def extract_relevant_passages(
+def extract_relevant_passages_scored(
     text: str,
     query: str,
     target_terms: list[str] | None = None,
     max_total_chars: int = 1500,
-) -> str:
-    """Selects header + top BM25/IDF-weighted operative passages in reading order."""
+) -> tuple[str, float]:
+    """Selects header + top BM25/IDF-weighted operative passages in reading order with best chunk score."""
     clean_text = (text or "").strip()
     if not clean_text:
-        return ""
-    if len(clean_text) <= max_total_chars:
-        return clean_text
+        return "", 0.0
 
     chunks = _split_into_chunks(clean_text, chunk_size=650)
     if not chunks:
-        return _clip_to_sentence_boundary(clean_text, max_total_chars)
+        chunks = [clean_text]
 
     keywords, citations = _extract_query_keywords(query, target_terms)
     wants_history = bool(_HISTORICAL_QUERY_RE.search(query or ""))
@@ -420,7 +418,7 @@ def extract_relevant_passages(
                 tf_norm = (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * (doc_len / avg_len)))
                 bm25 += idf * tf_norm
 
-        cit_score = sum(4.0 for cit in citations if cit in ch_lower)
+        cit_score = sum(4.0 for cit in citations if _citation_matches_text(cit, ch_lower))
         cue_bonus = sum(0.8 for cue in _OPERATIVE_CUES if cue in ch_lower)
         boilerplate_penalty = sum(1.5 for bp in _BOILERPLATE_CUES if bp in ch_lower)
 
@@ -435,11 +433,16 @@ def extract_relevant_passages(
         total = bm25 + cit_score + cue_bonus - boilerplate_penalty - footnote_penalty
         scored_chunks.append((total, idx))
 
+    positive_chunks = [(score, idx) for score, idx in scored_chunks if score > 0]
+    best_chunk_score = max((score for score, _ in positive_chunks), default=0.0)
+
+    if len(clean_text) <= max_total_chars:
+        return clean_text, float(best_chunk_score)
+
     # Reserve short opening header (~200 chars) if not already in top chunks
     opening_header = chunks[0][:200].strip()
-    positive_chunks = [(score, idx) for score, idx in scored_chunks if score > 0]
     if not positive_chunks:
-        return _clip_to_sentence_boundary(clean_text, max_total_chars)
+        return _clip_to_sentence_boundary(clean_text, max_total_chars), 0.0
 
     positive_chunks.sort(key=lambda x: x[0], reverse=True)
     selected_indices: list[int] = []
@@ -476,7 +479,23 @@ def extract_relevant_passages(
         parts.append(chunks[idx])
 
     assembled = "\n...\n".join(parts).strip()
-    return _clip_to_sentence_boundary(assembled, max_total_chars)
+    return _clip_to_sentence_boundary(assembled, max_total_chars), float(best_chunk_score)
+
+
+def extract_relevant_passages(
+    text: str,
+    query: str,
+    target_terms: list[str] | None = None,
+    max_total_chars: int = 1500,
+) -> str:
+    """Selects header + top BM25/IDF-weighted operative passages in reading order."""
+    excerpt, _ = extract_relevant_passages_scored(
+        text,
+        query=query,
+        target_terms=target_terms,
+        max_total_chars=max_total_chars,
+    )
+    return excerpt
 
 
 def _canonical_statutory_key(url: str, title: str, text: str) -> str:
@@ -571,7 +590,7 @@ def compile_relevant_evidence(
             authority = f"Open Web Fallback ({domain or 'web'}) [Unverified]"
 
         fetch_status = doc.get("fetch_status") or "fetched"
-        excerpt = extract_relevant_passages(
+        excerpt, relevance = extract_relevant_passages_scored(
             full_text,
             query=query,
             target_terms=target_terms,
@@ -591,6 +610,7 @@ def compile_relevant_evidence(
             "document_type": doc.get("doc_type", "Statutory Source"),
             "section_or_rule": legal_ref,
             "excerpt": excerpt,
+            "relevance": round(float(relevance), 4),
             "document_date": doc_date,
             "sha256_hash": doc_hash,
             "canonical_key": canonical_key,
@@ -598,6 +618,28 @@ def compile_relevant_evidence(
         })
 
     return records
+
+
+def covers_target_sections(
+    evidence: list[dict[str, Any]],
+    target_sections: list[str],
+) -> list[str]:
+    """Returns target_sections that no evidence excerpt contains (compared without case/whitespace)."""
+    if not target_sections:
+        return []
+    normalized_excerpts = [
+        re.sub(r"\s+", "", (e.get("excerpt") or "")).lower()
+        for e in evidence
+        if e.get("excerpt")
+    ]
+    uncovered: list[str] = []
+    for section in target_sections:
+        norm_target = re.sub(r"\s+", "", (section or "")).lower()
+        if not norm_target:
+            continue
+        if not any(norm_target in ex for ex in normalized_excerpts):
+            uncovered.append(section)
+    return uncovered
 
 
 def is_evidence_sufficient(

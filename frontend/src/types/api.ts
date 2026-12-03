@@ -112,6 +112,7 @@ export interface HealthResponse {
     provider?: string;
     base_url?: string | null;
     allow_unverified_fallback?: boolean;
+    site_operators_official_only?: boolean;
     message?: string;
   };
 }
@@ -136,6 +137,7 @@ export interface ConfigStatusResponse {
   verified_secondary_domains_count: number;
   allow_unverified_fallback: boolean;
   search_use_site_operators: boolean;
+  search_site_operators_official_only: boolean;
   data_dir_writable: boolean;
 }
 

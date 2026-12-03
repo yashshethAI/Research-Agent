@@ -223,3 +223,64 @@ def test_sufficiency_allows_substantive_snippet_fallback_only_when_enabled():
     )
     assert fallback_ok is True
     assert "snippet fallback" in reason
+
+
+def test_relevance_scoring_prioritizes_relevant_over_irrelevant_official():
+    from backend.app.agents.nodes.synthesize_answer import _prioritize_evidence_for_llm
+    from backend.app.tools.evidence_extractor import extract_relevant_passages_scored
+
+    irrelevant_text = "Goods and Services Tax Council administrative press release on seating arrangements."
+    relevant_text = "Section 16(4) of the CGST Act provides the time limit for claiming input tax credit up to 30th November."
+
+    _, irrel_score = extract_relevant_passages_scored(
+        irrelevant_text,
+        query="What is the Section 16(4) ITC time limit?",
+        target_terms=["Section 16(4)"],
+    )
+    _, rel_score = extract_relevant_passages_scored(
+        relevant_text,
+        query="What is the Section 16(4) ITC time limit?",
+        target_terms=["Section 16(4)"],
+    )
+    assert rel_score > irrel_score
+
+    records = compile_relevant_evidence(
+        parsed_docs=[
+            {
+                "url": "https://www.cbic.gov.in/irrelevant-official.html",
+                "title": "CBIC Admin Note",
+                "text": irrelevant_text,
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "sha256_hash": "irrel-1",
+            },
+            {
+                "url": "https://www.taxmann.com/post/sec16-4",
+                "title": "Section 16(4) Analysis",
+                "text": relevant_text,
+                "source_tier": "verified_secondary",
+                "fetch_status": "fetched",
+                "sha256_hash": "rel-2",
+            },
+        ],
+        query="What is the Section 16(4) ITC time limit?",
+        research_plan={"target_sections": ["Section 16(4)"]},
+        tier="official",
+    )
+    assert "relevance" in records[0] and "relevance" in records[1]
+    assert records[1]["relevance"] > records[0]["relevance"]
+
+    prioritized = _prioritize_evidence_for_llm(records, limit=2)
+    assert prioritized[0]["url"] == "https://www.taxmann.com/post/sec16-4"
+
+
+def test_covers_target_sections_case_and_whitespace_insensitive():
+    from backend.app.tools.evidence_extractor import covers_target_sections
+
+    evidence = [
+        {"excerpt": "Under section16(4) of CGST Act, time limit is 30th November."},
+        {"excerpt": "Circular discusses general filing."},
+    ]
+    missing = covers_target_sections(evidence, ["Section 16(4)", "Rule 36(4)"])
+    assert missing == ["Rule 36(4)"]
+    assert covers_target_sections(evidence, ["SECTION 16 (4)"]) == []

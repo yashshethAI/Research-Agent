@@ -9,7 +9,12 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from backend.app.agents.prompts import GST_RESEARCHER_SYSTEM_PROMPT, UNIFIED_GST_LEGAL_REASONING_PROMPT
+from backend.app.agents.advisory_renderer import StructuredAdvisory, render_advisory
+from backend.app.agents.prompts import (
+    FREE_TEXT_GST_LEGAL_REASONING_PROMPT,
+    GST_RESEARCHER_SYSTEM_PROMPT,
+    UNIFIED_GST_LEGAL_REASONING_PROMPT,
+)
 from backend.app.agents.state import ResearchState
 from backend.app.core.config import settings
 from backend.app.core.logging_utils import (
@@ -23,13 +28,29 @@ from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory
 
 logger = logging.getLogger(__name__)
 
-_MAX_PROMPT_EXCERPT_CHARS = 2000
+_MAX_PROMPT_EXCERPT_CHARS = 1000
 _MAX_PROMPT_EVIDENCE_TOTAL_CHARS = 9000
 
 _PREAMBLE_PATTERNS = (
     re.compile(r"^(?:Based on|According to|After reviewing|From) the (?:retrieved|provided|above) (?:evidence|sources|documents)[^.\n]*[.:]\s*\n+", re.IGNORECASE),
     re.compile(r"^(?:Here is|Below is) (?:the|a clear|an) [^\n]*advisory[^\n]*:\s*\n+", re.IGNORECASE),
 )
+
+
+def _extract_json_object(text: str) -> dict[str, Any]:
+    cleaned, _ = strip_thinking_tags(text)
+    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+    if match:
+        return json.loads(match.group(1))
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return json.loads(cleaned[start : end + 1])
+    raise ValueError("No JSON object found in Call #2 response")
+
+
+def _parse_structured_advisory(raw_text: str) -> StructuredAdvisory:
+    return StructuredAdvisory.model_validate(_extract_json_object(raw_text))
 
 
 def _clean_advisory_preamble(text: str) -> str:
@@ -49,6 +70,7 @@ def _prioritize_evidence_for_llm(evidence: list[dict[str, Any]], limit: int) -> 
         evidence,
         key=lambda e: (
             fetch_rank.get(e.get("fetch_status", "snippet_only"), 3),
+            -float(e.get("relevance") or 0.0),
             tier_rank.get(e.get("source_tier", "unverified_fallback"), 3),
             1 if "content-page/explore-" in (e.get("url") or "").lower() else 0,
         ),
@@ -227,24 +249,68 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             if think_chars:
                 logger.info(f"Stripped {think_chars} chars of <think> tags from Call #2 response")
 
-            effort = (llm_factory.reasoning_effort or "").lower()
-            if not content_text.strip() and effort not in ("", "none"):
+            structured_model: StructuredAdvisory | None = None
+            parse_err: Exception | None = None
+            try:
+                structured_model = _parse_structured_advisory(content_text)
+            except Exception as err1:
+                parse_err = err1
                 logger.warning(
-                    f"Call #2 returned empty content with reasoning_effort={effort!r}; retrying with reasoning_effort='none'."
+                    f"Call #2 structured JSON parse failed ({err1}); retrying once with reasoning_effort='none'."
                 )
                 try:
                     retry_llm = llm_factory.get_chat_model(reasoning_effort="none")
                 except TypeError:
                     retry_llm = llm_factory.get_chat_model()
-                raw_content = await invoke_llm_with_streaming(retry_llm, messages)
-                content_text, think_chars = strip_thinking_tags(raw_content)
-                if think_chars:
-                    logger.info(f"Stripped {think_chars} chars of <think> tags from Call #2 retry response")
+                retry_raw = await invoke_llm_with_streaming(retry_llm, messages)
+                retry_text, retry_think_chars = strip_thinking_tags(retry_raw)
+                if retry_think_chars:
+                    logger.info(f"Stripped {retry_think_chars} chars of <think> tags from Call #2 retry response")
+                if retry_text.strip():
+                    content_text = retry_text
+                try:
+                    structured_model = _parse_structured_advisory(content_text)
+                    parse_err = None
+                except Exception as err2:
+                    parse_err = err2
 
-            if not content_text.strip():
-                raise RuntimeError("LLM returned empty response (reasoning likely exhausted max_tokens)")
+            structured_dict: dict[str, Any] | None = None
+            if structured_model is not None:
+                structured_dict = structured_model.model_dump()
+                content_text = render_advisory(structured_dict)
+            else:
+                if parse_err is not None:
+                    logger.warning(f"Call #2 JSON retry failed; falling back to free-text path: {parse_err}")
+                    errors.append(make_node_error("synthesize_answer", "json_parse", parse_err))
 
-            content_text = _clean_advisory_preamble(content_text)
+                if content_text.lstrip().startswith("{"):
+                    fallback_prompt = FREE_TEXT_GST_LEGAL_REASONING_PROMPT.format(
+                        current_date=current_date_str,
+                        current_fy=current_fy,
+                        preceding_fy=preceding_fy,
+                        query=effective_query,
+                        facts=facts_summary,
+                        evidence=evidence_str,
+                    )
+                    try:
+                        fb_llm = llm_factory.get_chat_model(reasoning_effort="none")
+                    except TypeError:
+                        fb_llm = llm_factory.get_chat_model()
+                    fb_raw = await invoke_llm_with_streaming(
+                        fb_llm,
+                        [
+                            SystemMessage(content=GST_RESEARCHER_SYSTEM_PROMPT),
+                            HumanMessage(content=fallback_prompt),
+                        ],
+                    )
+                    fb_text, _ = strip_thinking_tags(fb_raw)
+                    if fb_text.strip():
+                        content_text = fb_text
+
+                if not content_text.strip():
+                    raise RuntimeError("LLM returned empty response (reasoning likely exhausted max_tokens)")
+
+                content_text = _clean_advisory_preamble(content_text)
 
             dur = int((time.perf_counter() - t0) * 1000)
             trace.append(make_trace_entry(
@@ -252,11 +318,16 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 state.search_tier,
                 "ok",
                 dur,
-                {"llm_sources": len(selected_evidence), "output_chars": len(content_text)},
+                {
+                    "llm_sources": len(selected_evidence),
+                    "output_chars": len(content_text),
+                    "structured": structured_dict is not None,
+                },
             ))
             return {
                 "current_step": "synthesize_answer",
                 "final_report": content_text,
+                "structured_advisory": structured_dict,
                 "execution_trace": trace,
                 "node_errors": errors,
             }

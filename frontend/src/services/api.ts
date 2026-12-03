@@ -46,6 +46,7 @@ export const apiClient = {
         verified_secondary_domains_count: 0,
         allow_unverified_fallback: false,
         search_use_site_operators: false,
+        search_site_operators_official_only: false,
         data_dir_writable: false,
       };
     }

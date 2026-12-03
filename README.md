@@ -126,8 +126,8 @@ copy .env.example .env   # Linux/macOS: cp .env.example .env
 | `RESEARCH_LLM_BASE_URL` / `MODEL` / `API_KEY` | Optional separate LLM for Call #1 & Call #3 (falls back to `LLM_*`) | *(Unset)* |
 | `RESEARCH_LLM_MAX_TOKENS` | Max tokens for Query Planner LLM | `700` |
 | `RESEARCH_LLM_REASONING_EFFORT` | Reasoning effort for Query Planner (`understand_query`) | `none` |
-| `ENABLE_ANSWER_VERIFICATION` | Call #3 audit mode (`risk_only`, `always`, `off`) | `risk_only` |
-| `VERIFY_AUTO_REPAIR` | Whether Call #3 triggers an auto-repair pass on `FAIL` | `true` |
+| `ENABLE_ANSWER_VERIFICATION` | Call #3 audit mode (`deterministic`, `risk_only`, `always`, `off`) | `deterministic` |
+| `VERIFY_AUTO_REPAIR` | Whether Call #3 triggers an auto-repair pass on `FAIL` | `false` |
 | `VERIFY_LLM_MAX_TOKENS` | Max tokens for Call #3 JSON audit | `350` |
 | `SEARCH_PROVIDER` | Search adapter (`searxng` or `mock`) | `searxng` |
 | `SEARXNG_BASE_URL` | Base URL of local/private SearXNG instance | `http://localhost:8080` |
@@ -135,13 +135,14 @@ copy .env.example .env   # Linux/macOS: cp .env.example .env
 | `SEARXNG_ENGINES` | Primary comma-separated SearXNG engines | `bing,yahoo` |
 | `SEARXNG_FALLBACK_ENGINES` | Semicolon-separated fallback engine groups on rate-limit/CAPTCHA | `duckduckgo,startpage;brave,mojeek` |
 | `SEARXNG_USE_SITE_OPERATORS` | Whether to inject `site:` clauses in SearXNG queries | `false` |
+| `SEARXNG_SITE_OPERATORS_OFFICIAL_ONLY` | Apply `site:` clauses only to the `official` tier | `false` |
 | `SEARCH_CACHE_TTL_SECONDS` | Persistent SearXNG cache TTL in seconds (`0` disables) | `3600` |
 | `SOURCE_CACHE_TTL_SECONDS` | Persistent URL fetch cache TTL in seconds (`0` disables) | `21600` |
 | `MAX_SEARCH_RESULTS` | Search results per query | `20` |
 | `MAX_FETCH_SOURCES` | Top candidates fetched per tier pass | `8` |
 | `MAX_RESEARCH_RETRIES` | Tier escalation passes (`official` → `verified_secondary` → fallback) | `2` |
 | `MIN_OFFICIAL_SOURCES_SUFFICIENT` | Unique relevant sources needed before stopping escalation | `2` |
-| `MAX_EVIDENCE_SOURCES_FOR_LLM` | Max evidence blocks passed into Call #2 prompt | `5` |
+| `MAX_EVIDENCE_SOURCES_FOR_LLM` | Max evidence blocks passed into Call #2 prompt | `6` |
 | `ENFORCE_OFFICIAL_DOMAINS` | Restrict Tier 1/2 fetching to `config/sources.yaml` | `true` |
 | `ALLOW_UNVERIFIED_FALLBACK` | Enable Tier 3 open-web fallback when Tier 1 & 2 miss | `false` |
 | `DATA_DIR` | Local storage root path | `./data` |

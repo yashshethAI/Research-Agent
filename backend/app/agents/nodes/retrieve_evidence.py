@@ -17,6 +17,7 @@ from backend.app.core.logging_utils import (
 )
 from backend.app.tools.evidence_extractor import (
     compile_relevant_evidence,
+    covers_target_sections,
     detect_bot_block,
     detect_error_or_404_page,
     detect_spa_shell,
@@ -37,6 +38,11 @@ from backend.app.tools.search.base import (
 from backend.app.tools.search.mock_adapter import MockSearchAdapter
 from backend.app.tools.search.searxng_adapter import SearXNGSearchAdapter
 from backend.app.tools.source_validator import source_validator
+from backend.app.tools.statute_index import (
+    extract_section_and_rule_refs,
+    index_lookup,
+    partition_targets_by_index,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +93,13 @@ def _broaden_queries(queries: list[str]) -> list[str]:
 
 
 def _add_tier_hint(query: str, tier: str) -> str:
-    """Appends a light tier hint when site: operators are disabled and query lacks domain cues."""
-    if settings.SEARXNG_USE_SITE_OPERATORS:
+    """Appends a light tier hint when site: operators are inactive for this tier and query lacks domain cues."""
+    site_ops_active = (
+        tier == "official"
+        if settings.SEARXNG_SITE_OPERATORS_OFFICIAL_ONLY
+        else settings.SEARXNG_USE_SITE_OPERATORS
+    )
+    if site_ops_active:
         return query
     q_l = query.lower()
     if tier == "official":
@@ -293,6 +304,64 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             if tag not in attempted_queries:
                 attempted_queries.append(tag)
 
+        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
+        target_terms = (state.research_plan or {}).get("target_sections") or []
+
+        # 0. Check local statute index before searching the official tier
+        index_evidence: list[dict[str, Any]] = []
+        queries_to_search = list(queries)
+        if active_tier == "official" and state.retry_count == 0:
+            lookup_text = f"{effective_query} {' '.join(target_terms)}".strip()
+            index_hits = index_lookup(lookup_text)
+            if index_hits:
+                index_parsed_docs = [
+                    {
+                        "url": hit.get("source_url") or "",
+                        "title": f"{hit.get('act', 'GST Act')} - {hit.get('section_or_rule', '')}".strip(" -"),
+                        "text": hit.get("text") or "",
+                        "doc_type": "Statute Index",
+                        "source_tier": "official",
+                        "fetch_status": "fetched",
+                        "sha256_hash": hit.get("sha256") or "",
+                    }
+                    for hit in index_hits
+                ]
+                index_evidence = compile_relevant_evidence(
+                    index_parsed_docs,
+                    query=effective_query,
+                    research_plan=state.research_plan,
+                    tier="official",
+                    start_index=len(state.evidence_records) + 1,
+                    max_excerpt_chars=2200,
+                    existing_evidence=state.evidence_records,
+                )
+                for rec, hit in zip(index_evidence, index_hits):
+                    rec["fetch_status"] = "fetched"
+                    rec["source_tier"] = "official"
+                    rec["doc_type"] = "Statute Index"
+                    rec["document_type"] = "Statute Index"
+                    rec["verified"] = True
+                    if hit.get("section_or_rule"):
+                        rec["section_or_rule"] = hit["section_or_rule"]
+
+                requested_sections = list(dict.fromkeys(extract_section_and_rule_refs(lookup_text)))
+                if requested_sections:
+                    covered_sections, uncovered_by_index = partition_targets_by_index(
+                        requested_sections, index_hits
+                    )
+                    if not uncovered_by_index:
+                        queries_to_search = []
+                    elif covered_sections:
+                        uncovered_norms = [u.lower().replace(" ", "") for u in uncovered_by_index]
+                        filtered_q = [
+                            q for q in queries
+                            if any(u in q.lower().replace(" ", "") for u in uncovered_norms)
+                        ]
+                        queries_to_search = filtered_q or normalize_llm_search_queries(
+                            [f"{sec} CGST IGST" for sec in uncovered_by_index],
+                            max_queries=3,
+                        )
+
         # 1. Select search provider
         if settings.SEARCH_PROVIDER == "mock":
             adapter = MockSearchAdapter()
@@ -314,7 +383,9 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             }
 
         # 2. Try promoting from result pool before querying SearXNG
-        already_fetched_urls: set[str] = {e.get("url", "") for e in state.evidence_records if e.get("url")}
+        already_fetched_urls: set[str] = {
+            e.get("url", "") for e in [*state.evidence_records, *index_evidence] if e.get("url")
+        }
         pool_hits = _promote_from_pool(state.search_results, active_tier, already_fetched_urls)
         seen_urls: set[str] = already_fetched_urls | {r.get("url", "") for r in state.search_results if r.get("url")}
 
@@ -323,7 +394,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         rate_limited = False
         early_stop_threshold = 5
 
-        for idx, q in enumerate(queries):
+        for idx, q in enumerate(queries_to_search):
             substantive_hits = sum(1 for r in raw_hits if not is_utility_or_homepage_url(r.url))
             if substantive_hits >= early_stop_threshold:
                 logger.info(
@@ -374,8 +445,6 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
                 errors.append(make_node_error("retrieve_evidence", "search", e, q))
 
         # 4. Rerank hits across queries before selecting top fetch slots
-        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
-        target_terms = (state.research_plan or {}).get("target_sections") or []
         ranked_hits = rerank_search_results(raw_hits, query=effective_query, target_terms=target_terms)
 
         # Store ALL unfiltered results with real tier from domain authority for pool reuse
@@ -451,19 +520,20 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
                     "sha256_hash": outcome.sha256_hash,
                 })
 
-        # 7. Compile query-relevant passages & merge with any prior tier records
+        # 7. Compile query-relevant passages & merge with index hits and any prior tier records
+        prior_evidence = [*state.evidence_records, *index_evidence]
         new_evidence = compile_relevant_evidence(
             parsed_docs,
             query=effective_query,
             research_plan=state.research_plan,
             tier=active_tier,
-            start_index=len(state.evidence_records) + 1,
+            start_index=len(prior_evidence) + 1,
             max_excerpt_chars=2200,
-            existing_evidence=state.evidence_records,
+            existing_evidence=prior_evidence,
         )
-        merged_evidence = [*state.evidence_records, *new_evidence]
+        merged_evidence = [*prior_evidence, *new_evidence]
 
-        # 8. Sufficiency gate & tier escalation decision
+        # 8. Sufficiency gate, target-section coverage & tier escalation decision
         next_tier = _next_search_tier(active_tier)
         is_final_tier_pass = next_tier is None or state.retry_count >= settings.MAX_RESEARCH_RETRIES
         sufficient, feedback = is_evidence_sufficient(
@@ -472,6 +542,10 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             research_plan=state.research_plan,
             allow_snippet_fallback=is_final_tier_pass,
         )
+        uncovered_sections = covers_target_sections(merged_evidence, target_terms)
+        if uncovered_sections:
+            sufficient = False
+            feedback = f"Uncovered target section(s): {', '.join(uncovered_sections)}. {feedback}"
 
         fetched_after = {e.get("url", "") for e in merged_evidence if e.get("url")}
         has_pool_for_next = bool(
@@ -489,18 +563,30 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         )
 
         next_retry = state.retry_count + 1 if should_escalate else state.retry_count
-        next_queries = _broaden_queries(queries) if should_escalate else queries
+        if should_escalate:
+            broadened = _broaden_queries(queries)
+            if uncovered_sections:
+                missing_q = f"{' '.join(uncovered_sections[:2])} CGST IGST"
+                next_queries = normalize_llm_search_queries([missing_q, *broadened], max_queries=4)
+            else:
+                next_queries = broadened
+        else:
+            next_queries = queries
 
         dur = int((time.perf_counter() - t0) * 1000)
         summary = {
             "raw_hits": len(raw_hits),
             "pool_promoted": len(pool_hits),
             "fetch_counts": fetch_counts,
-            "new_evidence": len(new_evidence),
+            "new_evidence": len(index_evidence) + len(new_evidence),
             "total_evidence": len(merged_evidence),
             "sufficient": sufficient,
             "escalate_to": next_tier if should_escalate else None,
         }
+        if index_evidence:
+            summary["index_hits"] = len(index_evidence)
+        if uncovered_sections:
+            summary["uncovered_sections"] = uncovered_sections
         trace.append(make_trace_entry("retrieve_evidence", active_tier, "ok", dur, summary))
         logger.info(f"Completed retrieve_evidence ({active_tier}) in {dur}ms: {summary}")
 

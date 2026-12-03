@@ -139,6 +139,10 @@ export function Sidebar({
               <span><Database size={12} /> Open-Web Fallback</span>
               <code>{configStatus.allow_unverified_fallback ? 'Enabled' : 'Disabled'}</code>
             </div>
+            <div className="detail-row">
+              <span>Official Site Ops</span>
+              <code>{configStatus.search_site_operators_official_only ? 'Enabled' : 'Disabled'}</code>
+            </div>
           </div>
         )}
       </section>

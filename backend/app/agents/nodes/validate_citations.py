@@ -6,8 +6,10 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+from backend.app.agents.advisory_renderer import render_advisory
 from backend.app.agents.state import ResearchState
 from backend.app.core.logging_utils import make_trace_entry, reset_log_context, set_log_context
+from backend.app.tools.grounding import check_bullets_grounding, ungrounded_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +97,39 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
         links_resolved = 0
         links_stripped = 0
 
+        # Grounding check: validate tokens in each bullet against the excerpts of its cited SRC-XXX IDs
+        if state.structured_advisory is not None:
+            cleaned_advisory: dict[str, Any] = {
+                "verdict": state.structured_advisory.get("verdict", "FURTHER_VERIFICATION"),
+                "verdict_family": state.structured_advisory.get("verdict_family", "action"),
+            }
+            for branch in ("why_yes", "why_no", "compliance"):
+                kept_bullets: list[dict[str, Any]] = []
+                for bullet in state.structured_advisory.get(branch) or []:
+                    b_text = (bullet.get("text") or "").strip()
+                    b_srcs = [s.upper() for s in (bullet.get("src") or []) if s]
+                    inline_srcs = [s.upper() for s in re.findall(r"SRC-\d{3}", b_text, re.IGNORECASE)]
+                    all_srcs = list(dict.fromkeys([*b_srcs, *inline_srcs]))
+                    cited_excerpts = [
+                        (by_id.get(sid) or {}).get("excerpt", "")
+                        for sid in all_srcs
+                        if sid in by_id
+                    ]
+                    bad_tokens = ungrounded_tokens(b_text, cited_excerpts)
+                    if bad_tokens:
+                        unverified_claims.append(
+                            f"Removed ungrounded bullet ({', '.join(bad_tokens)} not found in cited source(s)): {b_text[:120]}"
+                        )
+                        continue
+                    kept_bullets.append({"text": b_text, "src": b_srcs})
+                cleaned_advisory[branch] = kept_bullets
+            report = render_advisory(cleaned_advisory)
+        else:
+            for finding in check_bullets_grounding(report, by_id):
+                unverified_claims.append(
+                    f"Ungrounded token(s) ({', '.join(finding['ungrounded'])}) not found in cited source(s)"
+                )
+
         def _resolve_src_list(raw_group: str) -> str:
             nonlocal links_resolved, links_stripped
             parts: list[str] = []
@@ -180,8 +215,8 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             audited_report,
         )
 
-        # Normalize [PERMITTED]/[NOT PERMITTED] -> [APPLICABLE]/[NOT APPLICABLE] on taxability/levy queries
-        if _TAXABILITY_QUERY_RE.search(state.query or ""):
+        # Normalize [PERMITTED]/[NOT PERMITTED] -> [APPLICABLE]/[NOT APPLICABLE] on taxability/levy queries (free-text fallback only)
+        if state.structured_advisory is None and _TAXABILITY_QUERY_RE.search(state.query or ""):
             audited_report = re.sub(
                 r"^(\*\*(?:Yes|No|Conditional[^*]*)\*\*)\s*\[(NOT\s+PERMITTED|PERMITTED(?:\s+SUBJECT\s+TO\s+CONDITIONS)?)\]",
                 lambda m: f"{m.group(1)} [{m.group(2).replace('PERMITTED', 'APPLICABLE')}]",

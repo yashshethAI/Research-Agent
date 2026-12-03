@@ -46,9 +46,9 @@ class Settings(BaseSettings):
     RESEARCH_LLM_MAX_TOKENS: int | None = 700
     RESEARCH_LLM_REASONING_EFFORT: str | None = "none"
 
-    # Answer Verification (Call #3 — Conditional Micro-Audit for <30B Accuracy)
-    ENABLE_ANSWER_VERIFICATION: str = "risk_only"
-    VERIFY_AUTO_REPAIR: bool = True
+    # Answer Verification (Call #3 — Deterministic Grounding Default + Optional LLM Audit)
+    ENABLE_ANSWER_VERIFICATION: str = "deterministic"
+    VERIFY_AUTO_REPAIR: bool = False
     VERIFY_LLM_MAX_TOKENS: int = 350
 
     # Web Search (Local-First SearXNG)
@@ -58,12 +58,13 @@ class Settings(BaseSettings):
     SEARXNG_ENGINES: str | None = "bing,yahoo"
     SEARXNG_FALLBACK_ENGINES: str | None = "duckduckgo,startpage;brave,mojeek"
     SEARXNG_USE_SITE_OPERATORS: bool = False
+    SEARXNG_SITE_OPERATORS_OFFICIAL_ONLY: bool = False
     SEARCH_CACHE_TTL_SECONDS: int = 3600
     MAX_SEARCH_RESULTS: int = 20
     MAX_FETCH_SOURCES: int = 8
     MAX_RESEARCH_RETRIES: int = 2
     MIN_OFFICIAL_SOURCES_SUFFICIENT: int = 2
-    MAX_EVIDENCE_SOURCES_FOR_LLM: int = 5
+    MAX_EVIDENCE_SOURCES_FOR_LLM: int = 6
 
     # Source Validation & Security
     ENFORCE_OFFICIAL_DOMAINS: bool = True
