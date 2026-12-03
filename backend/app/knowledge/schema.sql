@@ -83,3 +83,18 @@ CREATE TABLE IF NOT EXISTS case_viability (
     citing_doc_id UUID REFERENCES legal_documents(doc_id) ON DELETE SET NULL,
     notes TEXT
 );
+
+CREATE TABLE IF NOT EXISTS crawl_urls (
+    url TEXT PRIMARY KEY,
+    parent_url TEXT,
+    domain TEXT NOT NULL,
+    depth INT NOT NULL DEFAULT 0,
+    doc_type_hint TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    http_status INT,
+    sha256_hash TEXT,
+    error_message TEXT,
+    last_crawled_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_crawl_status ON crawl_urls (status, domain);

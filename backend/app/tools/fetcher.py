@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sys
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 
@@ -411,6 +412,116 @@ class SafeFetcher:
         """
         rendered = await self.fetch_rendered_html_batch([url], max_urls=1)
         return rendered.get(url)
+
+    async def fetch_rendered_with_assets(self, url: str) -> tuple[FetchedDocument | None, list[str]]:
+        """Renders an official SPA page via Playwright and captures observed XHR PDF/doc URLs."""
+        if not _HAS_PLAYWRIGHT or not self._is_playwright_allowed(url):
+            return None, []
+
+        captured_urls: list[str] = []
+        seen_urls: set[str] = set()
+        _doc_url_re = re.compile(r"""(?:https?://[^\s"'<>]+|/[A-Za-z0-9_./-]+\.(?:pdf|html))""", re.IGNORECASE)
+
+        def _record_url(candidate: str) -> None:
+            resolved = urljoin(url, candidate.strip())
+            if resolved not in seen_urls and resolved != url:
+                seen_urls.add(resolved)
+                captured_urls.append(resolved)
+
+        async def _run_single() -> str | None:
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                context = None
+                try:
+                    context = await browser.new_context(
+                        user_agent=_BROWSER_USER_AGENT,
+                        locale="en-IN",
+                        ignore_https_errors=_is_gov_domain(url),
+                    )
+                    page = await context.new_page()
+
+                    async def _abort_heavy_assets(route):
+                        if route.request.resource_type in {"image", "media", "font"}:
+                            await route.abort()
+                        else:
+                            await route.continue_()
+
+                    await page.route("**/*", _abort_heavy_assets)
+
+                    async def _on_response(resp):
+                        try:
+                            resp_url = resp.url or ""
+                            ctype = (resp.headers.get("content-type") or "").lower()
+                            if "pdf" in ctype or resp_url.lower().endswith(".pdf"):
+                                _record_url(resp_url)
+                            elif "json" in ctype and resp.status == 200:
+                                body_bytes = await resp.body()
+                                if len(body_bytes) <= 2 * 1024 * 1024:
+                                    body_txt = body_bytes.decode("utf-8", errors="ignore")
+                                    for match in _doc_url_re.findall(body_txt):
+                                        if any(ext in match.lower() for ext in (".pdf", "notification", "circular", "act", "rule")):
+                                            _record_url(match)
+                        except Exception:
+                            pass
+
+                    page.on("response", lambda r: asyncio.create_task(_on_response(r)))
+
+                    await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=6000)
+                    except Exception:
+                        pass
+                    await page.wait_for_timeout(1500)
+                    return await page.content()
+                except Exception as exc:
+                    logger.error(f"Playwright SPA asset capture failed for {url}: {exc}")
+                    return None
+                finally:
+                    if context is not None:
+                        await context.close()
+                    await browser.close()
+
+        def _thread_entry() -> str | None:
+            if sys.platform == "win32":
+                loop = asyncio.ProactorEventLoop()
+                asyncio.set_event_loop(loop)
+                try:
+                    return loop.run_until_complete(_run_single())
+                finally:
+                    loop.close()
+            return asyncio.run(_run_single())
+
+        try:
+            rendered_html = await asyncio.to_thread(_thread_entry)
+        except Exception as exc:
+            logger.error(f"Playwright SPA asset thread failed for {url}: {exc}")
+            return None, []
+
+        if not rendered_html:
+            return None, captured_urls
+
+        content_bytes = rendered_html.encode("utf-8")
+        if len(content_bytes) > self.max_size_bytes:
+            return None, captured_urls
+
+        cache = self._get_cache()
+        domain = urlparse(url).hostname or "unknown"
+        doc_hash, path = cache.save_document(
+            url=url,
+            domain=domain,
+            content=content_bytes,
+            extension="html",
+            metadata={"content_type": "text/html", "fetch_method": "playwright_spa"},
+        )
+        doc = FetchedDocument(
+            url=url,
+            content=content_bytes,
+            content_type="text/html",
+            status_code=200,
+            sha256_hash=doc_hash,
+            file_path=str(path),
+        )
+        return doc, captured_urls
 
 
 # Global instance

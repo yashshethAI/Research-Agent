@@ -94,6 +94,12 @@ class Settings(BaseSettings):
     EMBEDDING_TIMEOUT: int = 30
     EMBEDDING_BATCH_SIZE: int = 16
 
+    # Official-Source Recursive Crawler
+    CRAWL_MAX_DEPTH: int = 2
+    CRAWL_MAX_PAGES_PER_RUN: int = 150
+    CRAWL_DELAY_SECONDS: float = 0.5
+    CRAWL_CONCURRENCY: int = 2
+
     # Security & Logging
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"

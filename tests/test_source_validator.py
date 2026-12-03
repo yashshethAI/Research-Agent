@@ -11,6 +11,10 @@ def test_private_ip_detection():
     assert validator.is_ip_private_or_restricted("192.168.1.100") is True
     assert validator.is_ip_private_or_restricted("169.254.169.254") is True
     assert validator.is_ip_private_or_restricted("8.8.8.8") is False
+    # NAT64 (RFC 6052) unwrapping: public IPv4 allowed, private/loopback/metadata IPv4 still blocked
+    assert validator.is_ip_private_or_restricted("64:ff9b::a3e3:6d3a") is False  # 163.227.109.58
+    assert validator.is_ip_private_or_restricted("64:ff9b::7f00:1") is True     # 127.0.0.1
+    assert validator.is_ip_private_or_restricted("64:ff9b::a9fe:a9fe") is True  # 169.254.169.254
 
 
 def test_invalid_scheme_rejected():

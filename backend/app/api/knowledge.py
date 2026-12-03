@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from backend.app.core.config import settings
+from backend.app.knowledge.coverage import coverage_auditor
 from backend.app.knowledge.db import knowledge_db
 from backend.app.knowledge.embeddings import embedding_client
 from backend.app.knowledge.legal_graph import legal_graph
@@ -72,3 +73,9 @@ async def knowledge_status() -> dict[str, Any]:
 async def get_provision_hub(section_id: str) -> dict[str, Any]:
     """Taxmann-style All-About Provision Hub for a GST Section or Rule."""
     return await legal_graph.get_provision_hub(section_id)
+
+
+@router.get("/coverage")
+async def knowledge_coverage() -> dict[str, Any]:
+    """Audits ingested GST statutory coverage against config/gst_manifest.yaml."""
+    return await coverage_auditor.audit()

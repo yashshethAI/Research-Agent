@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
 import uuid
+from collections import deque
 from datetime import date
 from typing import Any
 from urllib.parse import urlparse
@@ -15,9 +17,16 @@ from backend.app.core.config import settings
 from backend.app.knowledge.chunker import chunk_legal_document, parse_indian_date
 from backend.app.knowledge.db import KnowledgeDatabase, knowledge_db
 from backend.app.knowledge.embeddings import EmbeddingClient, embedding_client
+from backend.app.tools.evidence_extractor import (
+    detect_bot_block,
+    detect_error_or_404_page,
+    detect_spa_shell,
+    is_utility_or_homepage_url,
+)
 from backend.app.tools.fetcher import safe_fetcher
 from backend.app.tools.html_parser import HTMLParser
 from backend.app.tools.pdf_parser import PDFParser
+from backend.app.tools.source_validator import SourceValidator
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +43,24 @@ def _extract_doc_date(text: str) -> date | None:
     return parse_indian_date(m.group(1)) if m else None
 
 
+def infer_doc_type_hint(url: str, label: str = "", fallback: str | None = None) -> str | None:
+    """Infers GST document archetype from URL path and anchor label."""
+    combined = f"{url} {label}".lower()
+    if any(k in combined for k in ("rate-notif", "ct-rate", "igst-rate", "tax-rate")):
+        return "rate_notification"
+    if "circular" in combined:
+        return "circular"
+    if "notification" in combined:
+        return "amending_notification"
+    if any(k in combined for k in ("judgment", "judgement", "order", "gstat", "highcourt", "sci.gov")):
+        return "case_law"
+    if any(k in combined for k in ("act", "rule", "statute")):
+        return "bare_act"
+    return fallback
+
+
 class CorpusSyncPipeline:
-    """Incremental SSRF-safe ingestion pipeline into PostgreSQL + pgvector."""
+    """Incremental SSRF-safe ingestion & recursive official-portal crawler into PostgreSQL + pgvector."""
 
     def __init__(
         self,
@@ -44,6 +69,70 @@ class CorpusSyncPipeline:
     ) -> None:
         self.db = db or knowledge_db
         self.embedder = embedder or embedding_client
+        # Strict Tier 1 official-only validator for crawling (never Tier 2/3)
+        self._official_validator = SourceValidator(
+            allowed_domains=settings.official_domains,
+            enforce_official=True,
+            blocked_domains=settings.blocked_domains,
+        )
+
+    def is_official_crawl_url(self, url: str) -> bool:
+        """Returns True iff url belongs to Tier 1 official_domains, passes SSRF, and is not a portal utility page."""
+        if is_utility_or_homepage_url(url):
+            return False
+        ok, _ = self._official_validator.validate_url(url, allow_unverified=False)
+        return ok
+
+    async def _record_crawl_status(
+        self,
+        url: str,
+        status: str,
+        parent_url: str | None = None,
+        depth: int = 0,
+        doc_type_hint: str | None = None,
+        http_status: int | None = None,
+        sha256_hash: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        if not self.db.is_configured:
+            return
+        domain = (urlparse(url).hostname or "").lower()
+
+        def _upsert(conn) -> None:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO crawl_urls (
+                        url, parent_url, domain, depth, doc_type_hint, status,
+                        http_status, sha256_hash, error_message, last_crawled_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (url) DO UPDATE SET
+                        parent_url = COALESCE(EXCLUDED.parent_url, crawl_urls.parent_url),
+                        depth = LEAST(crawl_urls.depth, EXCLUDED.depth),
+                        doc_type_hint = COALESCE(EXCLUDED.doc_type_hint, crawl_urls.doc_type_hint),
+                        status = EXCLUDED.status,
+                        http_status = COALESCE(EXCLUDED.http_status, crawl_urls.http_status),
+                        sha256_hash = COALESCE(EXCLUDED.sha256_hash, crawl_urls.sha256_hash),
+                        error_message = EXCLUDED.error_message,
+                        last_crawled_at = NOW()
+                    """,
+                    (
+                        url,
+                        parent_url,
+                        domain,
+                        depth,
+                        doc_type_hint,
+                        status,
+                        http_status,
+                        sha256_hash,
+                        error_message[:500] if error_message else None,
+                    ),
+                )
+
+        try:
+            await self.db.run(_upsert)
+        except Exception as exc:
+            logger.debug("Failed recording crawl_urls status for '%s': %s", url, exc)
 
     async def ingest_document(
         self,
@@ -203,29 +292,253 @@ class CorpusSyncPipeline:
         url: str,
         doc_type_hint: str | None = None,
         allow_unverified: bool = False,
+        parent_url: str | None = None,
+        depth: int = 0,
+        discover_links: bool = False,
+        use_playwright_for_spa: bool = True,
     ) -> dict[str, Any]:
-        """Fetches an official HTML/PDF URL via SSRF-safe fetcher and ingests it incrementally."""
+        """Fetches an official HTML/PDF/SPA URL, applies quality gates, ingests, and optionally discovers child links."""
         outcome = await safe_fetcher.fetch(url, allow_unverified=allow_unverified)
-        if outcome.is_pdf:
-            parsed = PDFParser.parse_pdf_bytes(outcome.content_bytes)
-            title = parsed.get("title") or url
+        final_url = outcome.url or url
+        is_pdf = "pdf" in (outcome.content_type or "").lower() or final_url.lower().endswith(".pdf")
+
+        if is_pdf:
+            parsed = PDFParser.parse_pdf_bytes(outcome.content)
+            title = parsed.get("title") or final_url
             text = parsed.get("clean_text") or parsed.get("text") or ""
             tables = parsed.get("tables") or []
-        else:
-            html_str = outcome.content_bytes.decode("utf-8", errors="ignore")
-            parsed = HTMLParser.parse_html(html_str, base_url=outcome.final_url)
-            title = parsed.get("title") or url
-            text = parsed.get("text") or ""
-            tables = parsed.get("tables") or []
+            if parsed.get("page_count", 0) > 0 and len(text.strip()) < 100 and not tables:
+                await self._record_crawl_status(
+                    url=final_url,
+                    status="needs_ocr",
+                    parent_url=parent_url,
+                    depth=depth,
+                    doc_type_hint=doc_type_hint,
+                    http_status=outcome.status_code,
+                    sha256_hash=outcome.sha256_hash,
+                    error_message="Scanned/image-only PDF yielded <100 chars",
+                )
+                return {"status": "needs_ocr", "url": final_url, "discovered_links": []}
 
-        return await self.ingest_document(
-            url=outcome.final_url or url,
+            res = await self.ingest_document(
+                url=final_url,
+                title=title,
+                text=text,
+                tables=tables,
+                doc_type_hint=doc_type_hint,
+                sha256_hash=outcome.sha256_hash,
+            )
+            await self._record_crawl_status(
+                url=final_url,
+                status=res["status"],
+                parent_url=parent_url,
+                depth=depth,
+                doc_type_hint=doc_type_hint,
+                http_status=outcome.status_code,
+                sha256_hash=outcome.sha256_hash,
+            )
+            return {**res, "discovered_links": []}
+
+        # HTML / SPA Path
+        html_str = outcome.content.decode("utf-8", errors="ignore")
+        parsed = HTMLParser.parse_html(html_str, base_url=final_url)
+        title = parsed.get("title") or final_url
+        text = parsed.get("text") or ""
+        tables = parsed.get("tables") or []
+        xhr_urls: list[str] = []
+
+        if detect_error_or_404_page(title, text):
+            await self._record_crawl_status(
+                url=final_url,
+                status="soft_404",
+                parent_url=parent_url,
+                depth=depth,
+                doc_type_hint=doc_type_hint,
+                http_status=outcome.status_code,
+                error_message="Soft-404 / Page Not Found detected",
+            )
+            return {"status": "soft_404", "url": final_url, "discovered_links": []}
+
+        if detect_bot_block(html_str, text):
+            await self._record_crawl_status(
+                url=final_url,
+                status="blocked",
+                parent_url=parent_url,
+                depth=depth,
+                doc_type_hint=doc_type_hint,
+                http_status=outcome.status_code,
+                error_message="WAF / CAPTCHA block detected",
+            )
+            return {"status": "blocked", "url": final_url, "discovered_links": []}
+
+        # Conditional Playwright SPA fallback (DOM + XHR JSON/PDF capture)
+        if use_playwright_for_spa and (detect_spa_shell(html_str, text) or len(text.strip()) < 250):
+            rendered_doc, captured = await safe_fetcher.fetch_rendered_with_assets(final_url)
+            xhr_urls = captured
+            if rendered_doc is not None:
+                html_str = rendered_doc.content.decode("utf-8", errors="ignore")
+                parsed = HTMLParser.parse_html(html_str, base_url=final_url)
+                title = parsed.get("title") or title
+                text = parsed.get("text") or text
+                tables = parsed.get("tables") or tables
+                outcome = rendered_doc
+
+                if detect_bot_block(html_str, text):
+                    await self._record_crawl_status(
+                        url=final_url,
+                        status="blocked",
+                        parent_url=parent_url,
+                        depth=depth,
+                        doc_type_hint=doc_type_hint,
+                        http_status=200,
+                        error_message="WAF / CAPTCHA block after Playwright render",
+                    )
+                    return {"status": "blocked", "url": final_url, "discovered_links": []}
+
+        discovered_links: list[dict[str, str]] = []
+        if discover_links:
+            seen_child: set[str] = set()
+            for item in HTMLParser.extract_links(html_str, base_url=final_url):
+                u = item["url"]
+                if u not in seen_child and self.is_official_crawl_url(u):
+                    seen_child.add(u)
+                    discovered_links.append({
+                        "url": u,
+                        "doc_type_hint": infer_doc_type_hint(u, item.get("label", ""), doc_type_hint) or "",
+                    })
+            for u in xhr_urls:
+                if u not in seen_child and self.is_official_crawl_url(u):
+                    seen_child.add(u)
+                    discovered_links.append({
+                        "url": u,
+                        "doc_type_hint": infer_doc_type_hint(u, "", doc_type_hint) or "",
+                    })
+
+        # Treat link-heavy portal directories with sparse prose as index_only so they don't clutter RAG
+        is_index_page = len(discovered_links) >= 8 and len(text.strip()) < 1500 and not tables
+        if is_index_page or (len(text.strip()) < 200 and not tables):
+            status_label = "index_only" if discovered_links else "skipped_empty"
+            await self._record_crawl_status(
+                url=final_url,
+                status=status_label,
+                parent_url=parent_url,
+                depth=depth,
+                doc_type_hint=doc_type_hint,
+                http_status=outcome.status_code,
+                sha256_hash=outcome.sha256_hash,
+            )
+            return {"status": status_label, "url": final_url, "discovered_links": discovered_links}
+
+        res = await self.ingest_document(
+            url=final_url,
             title=title,
             text=text,
             tables=tables,
             doc_type_hint=doc_type_hint,
             sha256_hash=outcome.sha256_hash,
         )
+        await self._record_crawl_status(
+            url=final_url,
+            status=res["status"],
+            parent_url=parent_url,
+            depth=depth,
+            doc_type_hint=doc_type_hint,
+            http_status=outcome.status_code,
+            sha256_hash=outcome.sha256_hash,
+        )
+        return {**res, "discovered_links": discovered_links}
+
+    async def crawl_official_sources(
+        self,
+        seed_urls: list[tuple[str, str | None]],
+        max_depth: int | None = None,
+        max_pages: int | None = None,
+        delay_seconds: float | None = None,
+        use_playwright_for_spa: bool = True,
+    ) -> dict[str, Any]:
+        """Recursively crawls Tier 1 official portals (HTML + PDF + Angular SPA) up to max_depth/max_pages."""
+        depth_limit = settings.CRAWL_MAX_DEPTH if max_depth is None else max_depth
+        page_limit = settings.CRAWL_MAX_PAGES_PER_RUN if max_pages is None else max_pages
+        delay = settings.CRAWL_DELAY_SECONDS if delay_seconds is None else delay_seconds
+
+        await self.db.open()
+        queue: deque[tuple[str, str | None, int, str | None]] = deque()
+        queued_or_visited: set[str] = set()
+        for u, hint in seed_urls:
+            if u not in queued_or_visited:
+                queued_or_visited.add(u)
+                queue.append((u, hint, 0, None))
+
+        results: list[dict[str, Any]] = []
+        counts: dict[str, int] = {}
+
+        while queue and len(results) < page_limit:
+            url, hint, depth, parent_url = queue.popleft()
+            discover = depth < depth_limit
+            try:
+                res = await self.sync_url(
+                    url=url,
+                    doc_type_hint=hint,
+                    allow_unverified=False,
+                    parent_url=parent_url,
+                    depth=depth,
+                    discover_links=discover,
+                    use_playwright_for_spa=use_playwright_for_spa,
+                )
+                status = res.get("status", "unknown")
+                counts[status] = counts.get(status, 0) + 1
+                results.append({k: v for k, v in res.items() if k != "discovered_links"})
+
+                if discover:
+                    for child in res.get("discovered_links") or []:
+                        c_url = child["url"]
+                        if c_url not in queued_or_visited:
+                            queued_or_visited.add(c_url)
+                            queue.append((c_url, child.get("doc_type_hint") or hint, depth + 1, url))
+            except Exception as exc:
+                logger.warning("Crawl failed for '%s': %s", url, exc)
+                await self._record_crawl_status(
+                    url=url,
+                    status="error",
+                    parent_url=parent_url,
+                    depth=depth,
+                    doc_type_hint=hint,
+                    error_message=f"{type(exc).__name__}: {exc}",
+                )
+                counts["error"] = counts.get("error", 0) + 1
+                results.append({"status": "error", "url": url, "error": str(exc)})
+
+            if delay > 0 and queue and len(results) < page_limit:
+                await asyncio.sleep(delay)
+
+        return {
+            "processed": len(results),
+            "remaining_in_queue": len(queue),
+            "counts": counts,
+            "results": results,
+        }
+
+    async def get_retryable_error_urls(self, limit: int = 50) -> list[tuple[str, str | None]]:
+        """Fetches failed/blocked crawl_urls for --retry-errors runs."""
+        if not self.db.is_configured:
+            return []
+
+        def _query(conn) -> list[dict[str, Any]]:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT url, doc_type_hint
+                    FROM crawl_urls
+                    WHERE status IN ('error', 'blocked')
+                    ORDER BY last_crawled_at ASC
+                    LIMIT %s
+                    """,
+                    (limit,),
+                )
+                return cur.fetchall()
+
+        rows = await self.db.run(_query)
+        return [(r["url"], r.get("doc_type_hint")) for r in rows]
 
 
 sync_pipeline = CorpusSyncPipeline()

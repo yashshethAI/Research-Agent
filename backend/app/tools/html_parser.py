@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any
+from urllib.parse import urldefrag, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -95,3 +96,42 @@ class HTMLParser:
             "table_count": len(extracted_tables),
             "tables": extracted_tables,
         }
+
+    _SKIP_ASSET_EXTS = (
+        ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+        ".woff", ".woff2", ".ttf", ".eot", ".mp4", ".mp3", ".zip", ".rar",
+    )
+
+    @classmethod
+    def extract_links(cls, html_content: str, base_url: str) -> list[dict[str, str]]:
+        """Extracts normalized document/directory links from HTML before boilerplate decomposition."""
+        if not html_content or not base_url:
+            return []
+
+        soup = BeautifulSoup(html_content, "html.parser")
+        seen: set[str] = set()
+        links: list[dict[str, str]] = []
+
+        for tag in soup.find_all("a", href=True):
+            raw_href = (tag.get("href") or "").strip()
+            if not raw_href or raw_href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                continue
+
+            resolved = urljoin(base_url, raw_href)
+            clean_url, _ = urldefrag(resolved)
+            parsed = urlparse(clean_url)
+            if parsed.scheme not in ("http", "https"):
+                continue
+
+            path_l = (parsed.path or "").lower()
+            if any(path_l.endswith(ext) for ext in cls._SKIP_ASSET_EXTS):
+                continue
+
+            if clean_url in seen:
+                continue
+            seen.add(clean_url)
+
+            label = re.sub(r"\s+", " ", tag.get_text(" ", strip=True) or "").strip()
+            links.append({"url": clean_url, "label": label[:200]})
+
+        return links

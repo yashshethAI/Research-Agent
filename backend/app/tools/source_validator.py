@@ -9,6 +9,8 @@ from backend.app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+_NAT64_WELL_KNOWN_NET = ipaddress.IPv6Network("64:ff9b::/96")
+
 
 class SourceSecurityError(Exception):
     """Raised when a URL violates SSRF, allowlist, or safety policies."""
@@ -30,9 +32,18 @@ class SourceValidator:
         self.blocked_domains = blocked_domains if blocked_domains is not None else settings.blocked_domains
 
     def is_ip_private_or_restricted(self, ip_str: str) -> bool:
-        """Checks if an IP address belongs to private, loopback, or reserved networks."""
+        """Checks if an IP address belongs to private, loopback, or reserved networks.
+
+        Unwraps RFC 6052 NAT64 (64:ff9b::/96) and IPv4-mapped IPv6 addresses so
+        public IPv4 hosts on DNS64/NAT64 networks work while private IPv4 targets remain blocked.
+        """
         try:
             ip = ipaddress.ip_address(ip_str)
+            if isinstance(ip, ipaddress.IPv6Address):
+                if ip.ipv4_mapped is not None:
+                    ip = ip.ipv4_mapped
+                elif ip in _NAT64_WELL_KNOWN_NET:
+                    ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
             return (
                 ip.is_private
                 or ip.is_loopback
