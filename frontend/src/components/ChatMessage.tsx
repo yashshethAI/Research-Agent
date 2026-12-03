@@ -21,6 +21,7 @@ interface ChatMessageProps {
   activeStageLabel?: string;
   completedSteps?: PipelineStepItem[];
   streamMode?: 'streaming' | 'standard';
+  onInspectProvision?: (provision: string) => void;
 }
 
 export function ChatMessage({
@@ -30,6 +31,7 @@ export function ChatMessage({
   activeStageLabel,
   completedSteps = [],
   streamMode = 'streaming',
+  onInspectProvision,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
 
@@ -152,6 +154,7 @@ export function ChatMessage({
             evidence={evidence}
             confidenceScore={metadata.confidence_score}
             verificationStatus={metadata.verification_status}
+            onInspectProvision={onInspectProvision}
           />
         )}
 

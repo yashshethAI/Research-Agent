@@ -1,6 +1,5 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { Send, Square, Zap } from 'lucide-react';
-import type { UserRole } from '../types/api';
 
 interface ComposerProps {
   value: string;
@@ -10,15 +9,7 @@ interface ComposerProps {
   isGenerating: boolean;
   streamingEnabled: boolean;
   onToggleStreaming: () => void;
-  userRole: UserRole;
-  onChangeUserRole: (role: UserRole) => void;
 }
-
-const ROLES: UserRole[] = [
-  'Professional',
-  'Intern / Article Assistant',
-  'Partner / Counsel',
-];
 
 export function Composer({
   value,
@@ -28,8 +19,6 @@ export function Composer({
   isGenerating,
   streamingEnabled,
   onToggleStreaming,
-  userRole,
-  onChangeUserRole,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -73,22 +62,6 @@ export function Composer({
               <Zap size={13} />
               <span>Streaming: {streamingEnabled ? 'ON' : 'OFF'}</span>
             </button>
-
-            <label className="role-select-label">
-              <span>Persona:</span>
-              <select
-                className="role-select"
-                value={userRole}
-                onChange={(e) => onChangeUserRole(e.target.value as UserRole)}
-                disabled={isGenerating}
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
 
           <div className="composer-controls-right">

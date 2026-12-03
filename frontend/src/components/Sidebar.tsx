@@ -8,10 +8,15 @@ import {
   Trash2,
   AlertTriangle,
 } from 'lucide-react';
-import type { ConfigStatusResponse, ConversationSummary } from '../types/api';
+import type {
+  ConfigStatusResponse,
+  ConversationSummary,
+  KnowledgeStatusResponse,
+} from '../types/api';
 
 interface SidebarProps {
   configStatus: ConfigStatusResponse | null;
+  knowledgeStatus: KnowledgeStatusResponse | null;
   conversations: ConversationSummary[];
   currentConversationId: string;
   onNewChat: () => void;
@@ -21,6 +26,7 @@ interface SidebarProps {
 
 export function Sidebar({
   configStatus,
+  knowledgeStatus,
   conversations,
   currentConversationId,
   onNewChat,
@@ -100,6 +106,33 @@ export function Sidebar({
               </span>
               {!searchReachable && configStatus?.search_status_message && (
                 <span className="status-sub">{configStatus.search_status_message}</span>
+              )}
+            </div>
+          </div>
+
+          <div
+            className={`status-pill ${
+              !knowledgeStatus?.enabled ? 'neutral' : knowledgeStatus.reachable ? 'ok' : 'warn'
+            }`}
+          >
+            {knowledgeStatus?.reachable ? <Database size={14} /> : <AlertTriangle size={14} />}
+            <div className="status-pill-text">
+              <span className="status-title">
+                {!knowledgeStatus
+                  ? 'Knowledge DB: Checking...'
+                  : !knowledgeStatus.enabled
+                    ? 'Knowledge DB: Disabled'
+                    : knowledgeStatus.reachable
+                      ? `Knowledge DB: ${knowledgeStatus.documents} docs`
+                      : 'Knowledge DB: Offline'}
+              </span>
+              {knowledgeStatus?.reachable && (
+                <span className="status-sub">
+                  {knowledgeStatus.chunks} chunks ·{' '}
+                  {knowledgeStatus.embedding_configured
+                    ? `${knowledgeStatus.embedded_chunks} embedded`
+                    : 'Lexical FTS mode'}
+                </span>
               )}
             </div>
           </div>

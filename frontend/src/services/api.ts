@@ -5,6 +5,9 @@ import type {
   ConversationDetailResponse,
   ConversationSummary,
   HealthResponse,
+  KnowledgeCoverageResponse,
+  KnowledgeStatusResponse,
+  ProvisionHubResponse,
   ResearchSessionResponse,
   SSEEvent,
 } from '../types/api';
@@ -86,6 +89,28 @@ export const apiClient = {
       return await fetchJson<ResearchSessionResponse>(
         `${API_BASE}/research/${encodeURIComponent(researchId)}`,
       );
+    } catch {
+      return null;
+    }
+  },
+
+  async getKnowledgeStatus(): Promise<KnowledgeStatusResponse | null> {
+    try {
+      return await fetchJson<KnowledgeStatusResponse>(`${API_BASE}/knowledge/status`);
+    } catch {
+      return null;
+    }
+  },
+
+  async getProvisionHub(sectionId: string): Promise<ProvisionHubResponse> {
+    return await fetchJson<ProvisionHubResponse>(
+      `${API_BASE}/knowledge/provision/${encodeURIComponent(sectionId)}`,
+    );
+  },
+
+  async getKnowledgeCoverage(): Promise<KnowledgeCoverageResponse | null> {
+    try {
+      return await fetchJson<KnowledgeCoverageResponse>(`${API_BASE}/knowledge/coverage`);
     } catch {
       return null;
     }

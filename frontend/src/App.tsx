@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Menu, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, BookOpen, Menu, MessageSquare, X } from 'lucide-react';
 import { ChatMessage } from './components/ChatMessage';
 import { Composer } from './components/Composer';
+import { CoveragePanel } from './components/CoveragePanel';
+import { ProvisionHubPanel } from './components/ProvisionHubPanel';
 import { Sidebar } from './components/Sidebar';
 import { useChatController } from './hooks/useChatController';
+
+type WorkspaceTab = 'chat' | 'provisions' | 'coverage';
 
 const EXAMPLE_QUERIES = [
   'What is the legal position on availing ITC after the due date under Section 16(4) following Finance (No. 2) Act, 2024?',
@@ -19,10 +23,9 @@ export function App() {
     conversations,
     configStatus,
     health,
+    knowledgeStatus,
     streamingEnabled,
     toggleStreaming,
-    userRole,
-    setUserRole,
     isGenerating,
     liveElapsedMs,
     activeStageLabel,
@@ -37,7 +40,14 @@ export function App() {
 
   const [input, setInput] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
+  const [selectedProvision, setSelectedProvision] = useState('Section 16');
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  const handleInspectProvision = (provision: string) => {
+    setSelectedProvision(provision);
+    setActiveTab('provisions');
+  };
 
   useEffect(() => {
     bottomAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -62,14 +72,17 @@ export function App() {
       <div className={`sidebar-drawer ${mobileSidebarOpen ? 'open' : ''}`}>
         <Sidebar
           configStatus={configStatus}
+          knowledgeStatus={knowledgeStatus}
           conversations={conversations}
           currentConversationId={conversationId}
           onNewChat={() => {
             handleNewChat();
+            setActiveTab('chat');
             setMobileSidebarOpen(false);
           }}
           onSelectConversation={(cid) => {
             void handleSelectConversation(cid);
+            setActiveTab('chat');
             setMobileSidebarOpen(false);
           }}
           onDeleteConversation={(cid) => {
@@ -104,6 +117,33 @@ export function App() {
               </p>
             </div>
           </div>
+
+          <nav className="workspace-tabs" aria-label="Workspace views">
+            <button
+              type="button"
+              className={`workspace-tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
+              onClick={() => setActiveTab('chat')}
+            >
+              <MessageSquare size={14} />
+              <span>Legal Research</span>
+            </button>
+            <button
+              type="button"
+              className={`workspace-tab-btn ${activeTab === 'provisions' ? 'active' : ''}`}
+              onClick={() => setActiveTab('provisions')}
+            >
+              <BookOpen size={14} />
+              <span>All-About Provisions</span>
+            </button>
+            <button
+              type="button"
+              className={`workspace-tab-btn ${activeTab === 'coverage' ? 'active' : ''}`}
+              onClick={() => setActiveTab('coverage')}
+            >
+              <BarChart3 size={14} />
+              <span>Corpus &amp; Coverage</span>
+            </button>
+          </nav>
         </header>
 
         {backendOffline && (
@@ -130,59 +170,66 @@ export function App() {
           </div>
         )}
 
-        <div className="chat-scroll-region">
-          {messages.length === 0 ? (
-            <div className="welcome-card">
-              <h3>Welcome to GST Practice Copilot</h3>
-              <p>
-                Ask any Indian GST statutory, ITC, RCM, place-of-supply, or compliance query to receive a concise bulleted legal advisory anchored to verified CBIC, GSTN, and judicial sources.
-              </p>
-              <div className="example-grid">
-                {EXAMPLE_QUERIES.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    className="example-chip"
-                    onClick={() => setInput(q)}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="messages-container">
-              {messages.map((msg, idx) => {
-                const isLastGenerating =
-                  isGenerating && idx === messages.length - 1 && msg.role === 'assistant';
-                return (
-                  <ChatMessage
-                    key={msg.id}
-                    message={msg}
-                    isGenerating={isLastGenerating}
-                    liveElapsedMs={isLastGenerating ? liveElapsedMs : 0}
-                    activeStageLabel={isLastGenerating ? activeStageLabel : undefined}
-                    completedSteps={isLastGenerating ? completedSteps : []}
-                    streamMode={activeStreamMode}
-                  />
-                );
-              })}
-              <div ref={bottomAnchorRef} />
-            </div>
-          )}
-        </div>
+        {activeTab === 'provisions' && <ProvisionHubPanel initialProvision={selectedProvision} />}
 
-        <Composer
-          value={input}
-          onChange={setInput}
-          onSubmit={handleSubmit}
-          onStop={handleStop}
-          isGenerating={isGenerating}
-          streamingEnabled={streamingEnabled}
-          onToggleStreaming={toggleStreaming}
-          userRole={userRole}
-          onChangeUserRole={setUserRole}
-        />
+        {activeTab === 'coverage' && <CoveragePanel />}
+
+        {activeTab === 'chat' && (
+          <>
+            <div className="chat-scroll-region">
+              {messages.length === 0 ? (
+                <div className="welcome-card">
+                  <h3>Welcome to GST Practice Copilot</h3>
+                  <p>
+                    Ask any Indian GST statutory, ITC, RCM, place-of-supply, or compliance query to receive a concise bulleted legal advisory anchored to verified CBIC, GSTN, and judicial sources.
+                  </p>
+                  <div className="example-grid">
+                    {EXAMPLE_QUERIES.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        className="example-chip"
+                        onClick={() => setInput(q)}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="messages-container">
+                  {messages.map((msg, idx) => {
+                    const isLastGenerating =
+                      isGenerating && idx === messages.length - 1 && msg.role === 'assistant';
+                    return (
+                      <ChatMessage
+                        key={msg.id}
+                        message={msg}
+                        isGenerating={isLastGenerating}
+                        liveElapsedMs={isLastGenerating ? liveElapsedMs : 0}
+                        activeStageLabel={isLastGenerating ? activeStageLabel : undefined}
+                        completedSteps={isLastGenerating ? completedSteps : []}
+                        streamMode={activeStreamMode}
+                        onInspectProvision={handleInspectProvision}
+                      />
+                    );
+                  })}
+                  <div ref={bottomAnchorRef} />
+                </div>
+              )}
+            </div>
+
+            <Composer
+              value={input}
+              onChange={setInput}
+              onSubmit={handleSubmit}
+              onStop={handleStop}
+              isGenerating={isGenerating}
+              streamingEnabled={streamingEnabled}
+              onToggleStreaming={toggleStreaming}
+            />
+          </>
+        )}
       </main>
     </div>
   );

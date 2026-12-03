@@ -1,7 +1,4 @@
-export type UserRole =
-  | 'Professional'
-  | 'Intern / Article Assistant'
-  | 'Partner / Counsel';
+export type UserRole = 'Professional';
 
 export interface EvidenceRecord {
   source_id?: string;
@@ -14,6 +11,11 @@ export interface EvidenceRecord {
   source_tier?: 'official' | 'verified_secondary' | 'unverified_fallback' | string;
   fetch_status?: string;
   verified?: boolean;
+  document_type?: string;
+  viability_status?: string | null;
+  chunk_role?: string | null;
+  rrf_score?: number | null;
+  parent_id?: string | null;
 }
 
 export interface StageTiming {
@@ -114,6 +116,90 @@ export interface HealthResponse {
     allow_unverified_fallback?: boolean;
     message?: string;
   };
+  knowledge_db_status?: {
+    enabled: boolean;
+    reachable: boolean;
+    message?: string;
+  };
+}
+
+export interface KnowledgeStatusResponse {
+  enabled: boolean;
+  reachable: boolean;
+  message: string;
+  embedding_configured: boolean;
+  embedding_model?: string | null;
+  embedding_dimensions: number;
+  documents: number;
+  parent_units: number;
+  chunks: number;
+  embedded_chunks: number;
+  provision_links: number;
+  latest_synced_at?: string | null;
+}
+
+export interface ProvisionParentUnit {
+  parent_id: string;
+  doc_id: string;
+  section_or_rule?: string;
+  heading?: string;
+  full_content: string;
+  effective_date_note?: string;
+  title: string;
+  url: string;
+  doc_type: string;
+  document_date?: string | null;
+}
+
+export interface ProvisionLinkItem {
+  source_entity: string;
+  relation_type: string;
+  target_entity: string;
+  provenance_url?: string | null;
+  target_title?: string | null;
+  target_url?: string | null;
+  target_doc_type?: string | null;
+}
+
+export interface ProvisionCaseLaw {
+  doc_id: string;
+  title: string;
+  url: string;
+  document_date?: string | null;
+  court_level?: string | null;
+  viability_status?: string | null;
+  viability_notes?: string | null;
+}
+
+export interface ProvisionHubResponse {
+  provision: string;
+  parent_units: ProvisionParentUnit[];
+  links: ProvisionLinkItem[];
+  case_laws: ProvisionCaseLaw[];
+  db_available: boolean;
+  error?: string;
+}
+
+export interface CoverageBucket {
+  expected: number;
+  covered_count?: number;
+  covered: string[];
+  missing: string[];
+  coverage_pct: number;
+}
+
+export interface KnowledgeCoverageResponse {
+  reachable: boolean;
+  message: string;
+  sections: CoverageBucket;
+  rules: CoverageBucket;
+  flagship_notifications: CoverageBucket;
+  vectors: {
+    chunks: number;
+    embedded_chunks: number;
+    completeness_pct: number;
+  };
+  crawl_status: Record<string, number>;
 }
 
 export interface ConfigStatusResponse {

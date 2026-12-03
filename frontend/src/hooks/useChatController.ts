@@ -5,9 +5,9 @@ import type {
   ConfigStatusResponse,
   ConversationSummary,
   HealthResponse,
+  KnowledgeStatusResponse,
   PipelineStepItem,
   StageTiming,
-  UserRole,
 } from '../types/api';
 import {
   getSavedTimingForResearch,
@@ -39,6 +39,7 @@ export function useChatController() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [configStatus, setConfigStatus] = useState<ConfigStatusResponse | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [knowledgeStatus, setKnowledgeStatus] = useState<KnowledgeStatusResponse | null>(null);
 
   const [streamingEnabled, setStreamingEnabled] = useState<boolean>(() => {
     try {
@@ -48,7 +49,7 @@ export function useChatController() {
       return true;
     }
   });
-  const [userRole, setUserRole] = useState<UserRole>('Professional');
+  const userRole = 'Professional' as const;
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [liveElapsedMs, setLiveElapsedMs] = useState(0);
@@ -60,14 +61,16 @@ export function useChatController() {
   const timerIntervalRef = useRef<number | null>(null);
 
   const refreshBackendData = useCallback(async () => {
-    const [cfg, hlth, convs] = await Promise.all([
+    const [cfg, hlth, convs, kg] = await Promise.all([
       apiClient.getConfigStatus(),
       apiClient.getHealth(),
       apiClient.listConversations(),
+      apiClient.getKnowledgeStatus(),
     ]);
     setConfigStatus(cfg);
     setHealth(hlth);
     setConversations(convs);
+    setKnowledgeStatus(kg);
   }, []);
 
   useEffect(() => {
@@ -423,10 +426,9 @@ export function useChatController() {
     conversations,
     configStatus,
     health,
+    knowledgeStatus,
     streamingEnabled,
     toggleStreaming,
-    userRole,
-    setUserRole,
     isGenerating,
     liveElapsedMs,
     activeStageLabel,
