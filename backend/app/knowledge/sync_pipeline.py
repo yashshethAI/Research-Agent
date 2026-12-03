@@ -7,7 +7,7 @@ import re
 import uuid
 from collections import deque
 from datetime import date
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from pgvector import Vector
@@ -448,6 +448,23 @@ class CorpusSyncPipeline:
         )
         return {**res, "discovered_links": discovered_links}
 
+    async def _get_completed_crawl_urls(self) -> set[str]:
+        if not self.db.is_configured:
+            return set()
+
+        def _query(conn) -> list[dict[str, Any]]:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT url FROM crawl_urls WHERE status IN ('ingested', 'unchanged', 'needs_ocr', 'soft_404')"
+                )
+                return cur.fetchall()
+
+        try:
+            rows = await self.db.run(_query)
+            return {r["url"] for r in rows if r.get("url")}
+        except Exception:
+            return set()
+
     async def crawl_official_sources(
         self,
         seed_urls: list[tuple[str, str | None]],
@@ -455,6 +472,8 @@ class CorpusSyncPipeline:
         max_pages: int | None = None,
         delay_seconds: float | None = None,
         use_playwright_for_spa: bool = True,
+        skip_existing: bool = True,
+        progress_callback: Callable[[int, int, int, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """Recursively crawls Tier 1 official portals (HTML + PDF + Angular SPA) up to max_depth/max_pages."""
         depth_limit = settings.CRAWL_MAX_DEPTH if max_depth is None else max_depth
@@ -462,6 +481,8 @@ class CorpusSyncPipeline:
         delay = settings.CRAWL_DELAY_SECONDS if delay_seconds is None else delay_seconds
 
         await self.db.open()
+        already_done = await self._get_completed_crawl_urls() if skip_existing else set()
+
         queue: deque[tuple[str, str | None, int, str | None]] = deque()
         queued_or_visited: set[str] = set()
         for u, hint in seed_urls:
@@ -474,6 +495,10 @@ class CorpusSyncPipeline:
 
         while queue and len(results) < page_limit:
             url, hint, depth, parent_url = queue.popleft()
+            if skip_existing and depth > 0 and url in already_done:
+                counts["skipped_existing"] = counts.get("skipped_existing", 0) + 1
+                continue
+
             discover = depth < depth_limit
             try:
                 res = await self.sync_url(
@@ -487,12 +512,15 @@ class CorpusSyncPipeline:
                 )
                 status = res.get("status", "unknown")
                 counts[status] = counts.get(status, 0) + 1
-                results.append({k: v for k, v in res.items() if k != "discovered_links"})
+                clean_res = {k: v for k, v in res.items() if k != "discovered_links"}
+                results.append(clean_res)
 
                 if discover:
                     for child in res.get("discovered_links") or []:
                         c_url = child["url"]
                         if c_url not in queued_or_visited:
+                            if skip_existing and c_url in already_done:
+                                continue
                             queued_or_visited.add(c_url)
                             queue.append((c_url, child.get("doc_type_hint") or hint, depth + 1, url))
             except Exception as exc:
@@ -506,7 +534,14 @@ class CorpusSyncPipeline:
                     error_message=f"{type(exc).__name__}: {exc}",
                 )
                 counts["error"] = counts.get("error", 0) + 1
-                results.append({"status": "error", "url": url, "error": str(exc)})
+                clean_res = {"status": "error", "url": url, "error": str(exc)}
+                results.append(clean_res)
+
+            if progress_callback is not None:
+                try:
+                    progress_callback(len(results), page_limit, len(queue), clean_res)
+                except Exception:
+                    pass
 
             if delay > 0 and queue and len(results) < page_limit:
                 await asyncio.sleep(delay)

@@ -82,10 +82,22 @@ async def _run(args: argparse.Namespace) -> int:
 
     await knowledge_db.open()
     if args.crawl:
+        def _on_progress(done: int, total: int, q_len: int, res: dict) -> None:
+            st = res.get("status", "unknown")
+            u = res.get("url", "")
+            extra = ""
+            if "chunks" in res:
+                extra = f" (chunks={res['chunks']}, embedded={res.get('embedded', False)})"
+            elif res.get("error"):
+                extra = f" ({res['error']})"
+            print(f"[{done}/{total}] [{st}] {u}{extra} | queue={q_len}", flush=True)
+
         summary = await sync_pipeline.crawl_official_sources(
             seed_urls=targets,
             max_depth=args.max_depth,
             max_pages=args.max_pages,
+            skip_existing=not args.refresh,
+            progress_callback=_on_progress,
         )
         await knowledge_db.close()
         print(json.dumps(summary, indent=2))
@@ -114,6 +126,7 @@ def main() -> int:
     parser.add_argument("--max-pages", type=int, default=None, help="Maximum pages/PDFs processed per run (defaults to CRAWL_MAX_PAGES_PER_RUN)")
     parser.add_argument("--audit-coverage", action="store_true", help="Audit PostgreSQL corpus against config/gst_manifest.yaml")
     parser.add_argument("--retry-errors", action="store_true", help="Retry previously failed/blocked URLs from crawl_urls")
+    parser.add_argument("--refresh", action="store_true", help="Re-crawl URLs already marked ingested/unchanged in crawl_urls")
     parser.add_argument("--url", action="append", help="Specific official URL to fetch and ingest")
     parser.add_argument("--seed-file", help="Path to newline-delimited seed URLs file")
     parser.add_argument("--doc-type", help="Optional archetype hint: bare_act|rate_notification|amending_notification|circular|case_law")

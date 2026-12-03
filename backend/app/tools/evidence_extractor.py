@@ -146,7 +146,22 @@ _NON_CONTENT_PORTAL_PATHS = (
     "/help/returns",
     "/login",
     "/signin",
+    "/feedback",
+    "/contact-us",
+    "/contactus",
+    "/sitemap",
+    "/disclaimer",
+    "/privacy-policy",
+    "/terms-of-use",
+    "/accessibility",
 )
+
+_NON_LEGAL_UTILITY_HOSTS = frozenset({
+    "ux4g.gov.in",
+    "www.ux4g.gov.in",
+    "india.gov.in",
+    "www.india.gov.in",
+})
 
 _PORTAL_HOMEPAGE_HOSTS = frozenset({
     "gst.gov.in",
@@ -160,10 +175,12 @@ _PORTAL_HOMEPAGE_HOSTS = frozenset({
 
 
 def is_utility_or_homepage_url(url: str) -> bool:
-    """Returns True for generic portal homepages and login/payment/searchtp utility links."""
+    """Returns True for generic portal homepages and login/payment/feedback/searchtp utility links."""
     parsed = urlparse((url or "").strip())
     host = (parsed.hostname or "").lower()
     path = (parsed.path or "").lower()
+    if host in _NON_LEGAL_UTILITY_HOSTS:
+        return True
     if any(p.rstrip("/") in path for p in _NON_CONTENT_PORTAL_PATHS):
         return True
     if host in _PORTAL_HOMEPAGE_HOSTS and path in ("", "/"):

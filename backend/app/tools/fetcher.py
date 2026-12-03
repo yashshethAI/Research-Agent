@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import sys
+from typing import Any
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
@@ -83,6 +84,7 @@ class SafeFetcher:
         self.timeout = timeout or settings.SOURCE_FETCH_TIMEOUT
         self.max_size_bytes = (max_size_mb or settings.MAX_SOURCE_SIZE_MB) * 1024 * 1024
         self._cache_storage = cache_storage
+        self._relaxed_tls_hosts: set[str] = set()
 
     def _get_cache(self) -> SourceCacheStorage:
         return self._cache_storage or source_cache_storage
@@ -128,10 +130,13 @@ class SafeFetcher:
                                 pass
 
                     if active_verify and _is_gov_domain(active_url):
-                        logger.warning(
-                            f"SSL verify failed for official government portal '{active_url}'. "
-                            "Retrying with relaxed SSL verify for approved official domain."
-                        )
+                        gov_host = (urlparse(active_url).hostname or "").lower()
+                        if gov_host and gov_host not in self._relaxed_tls_hosts:
+                            self._relaxed_tls_hosts.add(gov_host)
+                            logger.info(
+                                f"SSL verify failed for official government portal '{gov_host}' (incomplete CA chain). "
+                                "Caching relaxed SSL verify for approved official host."
+                            )
                         active_verify = False
                         continue
                     raise
@@ -186,11 +191,15 @@ class SafeFetcher:
         current_url = url
         redirect_count = 0
         max_redirects = 5
-        verify_ssl = True
+        initial_host = (urlparse(current_url).hostname or "").lower()
+        verify_ssl = initial_host not in self._relaxed_tls_hosts
 
         while redirect_count <= max_redirects:
             # Re-validate before each hop
             source_validator.assert_valid_url(current_url, allow_unverified=allow_unverified)
+            hop_host = (urlparse(current_url).hostname or "").lower()
+            if hop_host in self._relaxed_tls_hosts:
+                verify_ssl = False
 
             resp, current_url, verify_ssl = await self._request_with_resilience(
                 current_url=current_url,
@@ -448,6 +457,8 @@ class SafeFetcher:
 
                     await page.route("**/*", _abort_heavy_assets)
 
+                    pending_tasks: list[asyncio.Task[Any]] = []
+
                     async def _on_response(resp):
                         try:
                             resp_url = resp.url or ""
@@ -464,7 +475,7 @@ class SafeFetcher:
                         except Exception:
                             pass
 
-                    page.on("response", lambda r: asyncio.create_task(_on_response(r)))
+                    page.on("response", lambda r: pending_tasks.append(asyncio.create_task(_on_response(r))))
 
                     await page.goto(url, wait_until="domcontentloaded", timeout=25000)
                     try:
@@ -472,6 +483,8 @@ class SafeFetcher:
                     except Exception:
                         pass
                     await page.wait_for_timeout(1500)
+                    if pending_tasks:
+                        await asyncio.gather(*pending_tasks, return_exceptions=True)
                     return await page.content()
                 except Exception as exc:
                     logger.error(f"Playwright SPA asset capture failed for {url}: {exc}")

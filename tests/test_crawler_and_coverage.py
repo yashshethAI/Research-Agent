@@ -38,9 +38,11 @@ def test_infer_doc_type_hint_and_official_lock():
     assert infer_doc_type_hint("https://cbic.gov.in/notif-11-2017-ct-rate.pdf") == "rate_notification"
     assert infer_doc_type_hint("https://cbic.gov.in/circular-237.pdf") == "circular"
     assert infer_doc_type_hint("https://gstat.gov.in/order-12.pdf") == "case_law"
-    # Unofficial / secondary domains must never be crawled by official pipeline
+    # Unofficial / secondary domains and portal noise paths must never be crawled by official pipeline
     assert pipeline.is_official_crawl_url("https://www.taxmann.com/post/blog") is False
     assert pipeline.is_official_crawl_url("https://www.cbic.gov.in/services/login") is False
+    assert pipeline.is_official_crawl_url("https://taxinformation.cbic.gov.in/feedback") is False
+    assert pipeline.is_official_crawl_url("https://www.ux4g.gov.in/resources/accessibility-widget") is False
 
 
 @pytest.mark.asyncio
@@ -146,16 +148,20 @@ async def test_crawl_official_sources_respects_depth_and_rejects_soft_404(monkey
     monkeypatch.setattr(knowledge_db, "open", fake_open)
     monkeypatch.setattr(pipeline, "sync_url", fake_sync_url)
 
+    progress_events: list[tuple[int, str]] = []
     summary = await pipeline.crawl_official_sources(
         seed_urls=[("https://www.cbic.gov.in/index.html", "circular")],
         max_depth=1,
         max_pages=10,
         delay_seconds=0.0,
+        skip_existing=False,
+        progress_callback=lambda done, total, qlen, res: progress_events.append((done, res.get("status", ""))),
     )
     assert summary["processed"] == 3
     assert summary["counts"]["index_only"] == 1
     assert summary["counts"]["ingested"] == 1
     assert summary["counts"]["soft_404"] == 1
+    assert len(progress_events) == 3
 
 
 def test_knowledge_coverage_endpoint(monkeypatch):
@@ -175,3 +181,38 @@ def test_knowledge_coverage_endpoint(monkeypatch):
     data = resp.json()
     assert data["sections"]["coverage_pct"] == 93.3
     assert data["crawl_status"]["needs_ocr"] == 1
+
+
+@pytest.mark.asyncio
+async def test_safe_fetcher_caches_relaxed_tls_host(monkeypatch, tmp_path):
+    import httpx
+
+    from backend.app.storage.source_cache import SourceCacheStorage
+    from backend.app.tools.fetcher import SafeFetcher
+
+    fetcher = SafeFetcher(cache_storage=SourceCacheStorage(storage_dir=tmp_path))
+    verify_flags: list[bool] = []
+
+    class _DummyClient:
+        def __init__(self, verify=True, **kwargs):
+            self._verify = verify
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            verify_flags.append(bool(self._verify))
+            if self._verify:
+                raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate")
+            return httpx.Response(200, content=b"<html>ok</html>", headers={"content-type": "text/html"})
+
+    monkeypatch.setattr("backend.app.tools.fetcher.httpx.AsyncClient", _DummyClient)
+    monkeypatch.setattr("backend.app.tools.fetcher.source_validator.assert_valid_url", lambda *a, **kw: None)
+
+    await fetcher.fetch("https://taxinformation.cbic.gov.in/page-1")
+    await fetcher.fetch("https://taxinformation.cbic.gov.in/page-2")
+    # 1st URL fails strict once then retries relaxed (True, False); 2nd URL skips strict handshake (False)
+    assert verify_flags == [True, False, False]
