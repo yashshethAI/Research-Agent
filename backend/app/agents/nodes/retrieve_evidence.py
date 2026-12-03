@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +16,9 @@ from backend.app.core.logging_utils import (
     reset_log_context,
     set_log_context,
 )
+from backend.app.knowledge.db import knowledge_db
+from backend.app.knowledge.hybrid_retriever import hybrid_retriever
+from backend.app.knowledge.legal_graph import legal_graph
 from backend.app.tools.evidence_extractor import (
     compile_relevant_evidence,
     detect_bot_block,
@@ -284,10 +288,78 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         allow_unverified = active_tier == "unverified_fallback"
         target_domains = settings.get_tier_domains(active_tier, max_domains=12)
         attempted_tiers = list(state.attempted_tiers)
+        attempted_queries = list(state.attempted_queries)
+        prior_evidence = list(state.evidence_records)
+        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
+        target_terms = (state.research_plan or {}).get("target_sections") or []
+        graph_context = dict(state.graph_context)
+
+        # 0. Tier 0: Local PostgreSQL + pgvector Hybrid Corpus & Legal Graph (when enabled and not yet run)
+        if (
+            settings.ENABLE_LOCAL_HYBRID_CORPUS
+            and knowledge_db.is_configured
+            and "local_pg_hybrid" not in attempted_tiers
+            and not prior_evidence
+            and active_tier == "official"
+        ):
+            hybrid_query = (state.improved_query or effective_query).strip()
+            fy = (state.extracted_facts or {}).get("financial_year")
+            include_hist = bool(
+                re.search(
+                    r"\b(?:before\s+amendment|prior\s+to|historical|old\s+provision|erstwhile|history)\b",
+                    effective_query,
+                    re.IGNORECASE,
+                )
+            )
+            local_records = await hybrid_retriever.retrieve_as_evidence_records(
+                query=hybrid_query,
+                target_sections=target_terms,
+                financial_year=fy,
+                include_historical=include_hist,
+                top_k=settings.MAX_EVIDENCE_SOURCES_FOR_LLM,
+                start_index=1,
+            )
+            if target_terms:
+                graph_context = await legal_graph.expand_provision_context(target_terms)
+
+            if local_records:
+                attempted_tiers.append("local_pg_hybrid")
+                attempted_queries.append(f"[local_pg_hybrid] {hybrid_query[:120]}")
+                prior_evidence.extend(local_records)
+
+                local_sufficient, local_feedback = is_evidence_sufficient(
+                    prior_evidence,
+                    query=effective_query,
+                    research_plan=state.research_plan,
+                    allow_snippet_fallback=False,
+                )
+                needs_live_freshness = state.search_time_range == "year" and settings.LIVE_SEARCH_FALLBACK_ON_MISS
+                if local_sufficient and (not needs_live_freshness or not settings.LIVE_SEARCH_FALLBACK_ON_MISS):
+                    dur = int((time.perf_counter() - t0) * 1000)
+                    summary = {
+                        "local_hits": len(local_records),
+                        "graph_links": len(graph_context.get("links") or []),
+                        "sufficient": True,
+                        "escalate_to": None,
+                    }
+                    trace.append(make_trace_entry("retrieve_evidence", "local_pg_hybrid", "ok", dur, summary))
+                    logger.info(f"Completed retrieve_evidence (local_pg_hybrid) in {dur}ms: {summary}")
+                    return {
+                        "current_step": "retrieve_evidence",
+                        "evidence_records": prior_evidence,
+                        "graph_context": graph_context,
+                        "attempted_tiers": attempted_tiers,
+                        "attempted_queries": attempted_queries,
+                        "search_feedback": local_feedback,
+                        "should_refine_search": False,
+                        "search_tier": "local_pg_hybrid",
+                        "execution_trace": trace,
+                        "node_errors": errors,
+                    }
+
         if active_tier not in attempted_tiers:
             attempted_tiers.append(active_tier)
 
-        attempted_queries = list(state.attempted_queries)
         for q in queries:
             tag = f"[{active_tier}] {q}"
             if tag not in attempted_queries:
@@ -457,11 +529,11 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             query=effective_query,
             research_plan=state.research_plan,
             tier=active_tier,
-            start_index=len(state.evidence_records) + 1,
+            start_index=len(prior_evidence) + 1,
             max_excerpt_chars=2200,
-            existing_evidence=state.evidence_records,
+            existing_evidence=prior_evidence,
         )
-        merged_evidence = [*state.evidence_records, *new_evidence]
+        merged_evidence = [*prior_evidence, *new_evidence]
 
         # 8. Sufficiency gate & tier escalation decision
         next_tier = _next_search_tier(active_tier)
@@ -508,6 +580,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             "current_step": "retrieve_evidence",
             "search_results": all_search_results,
             "evidence_records": merged_evidence,
+            "graph_context": graph_context,
             "attempted_tiers": attempted_tiers,
             "attempted_queries": attempted_queries,
             "search_feedback": feedback,

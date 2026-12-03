@@ -76,6 +76,24 @@ class Settings(BaseSettings):
     DATA_DIR: str = "./data"
     MAX_CONVERSATION_HISTORY: int = 30
 
+    # Local PostgreSQL + pgvector Hybrid Knowledge Store (Tier 0)
+    DATABASE_URL: str = "postgresql://gst_copilot:gst_copilot@127.0.0.1:5433/gst_knowledge"
+    ENABLE_LOCAL_HYBRID_CORPUS: bool = True
+    LIVE_SEARCH_FALLBACK_ON_MISS: bool = True
+    HYBRID_RRF_K: int = 60
+    HYBRID_TOP_K: int = 12
+    MAX_PARENT_HYDRATION_CHARS: int = 3500
+
+    # OpenAI-Compatible Embeddings Endpoint
+    EMBEDDING_BASE_URL: str | None = None
+    EMBEDDING_API_KEY: str | None = None
+    EMBEDDING_BASIC_AUTH_USERNAME: str | None = None
+    EMBEDDING_BASIC_AUTH_PASSWORD: str | None = None
+    EMBEDDING_MODEL: str = "nomic-embed-text"
+    EMBEDDING_DIMENSIONS: int = 768
+    EMBEDDING_TIMEOUT: int = 30
+    EMBEDDING_BATCH_SIZE: int = 16
+
     # Security & Logging
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"

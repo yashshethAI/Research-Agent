@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
@@ -9,9 +10,11 @@ from fastapi.responses import JSONResponse
 
 from backend.app.api.chat import router as chat_router
 from backend.app.api.conversations import router as conversations_router
+from backend.app.api.knowledge import router as knowledge_router
 from backend.app.api.research import router as research_router
 from backend.app.core.config import settings
 from backend.app.core.logging_utils import configure_correlated_logging
+from backend.app.knowledge.db import knowledge_db
 from backend.app.llm.factory import llm_factory, research_llm_factory
 from backend.app.schemas.api import ConfigStatusResponse
 from backend.app.tools.search.searxng_adapter import SearXNGSearchAdapter
@@ -20,10 +23,25 @@ from backend.app.tools.search.searxng_adapter import SearXNGSearchAdapter
 configure_correlated_logging(settings.LOG_LEVEL)
 logger = logging.getLogger("gst_practice_copilot")
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if knowledge_db.is_configured:
+        try:
+            await knowledge_db.open()
+        except Exception as exc:
+            logger.warning("Knowledge PostgreSQL startup check degraded: %s", exc)
+    try:
+        yield
+    finally:
+        await knowledge_db.close()
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     description="Backend API for Indian GST Practice Copilot & Legal Research Engine",
-    version="1.1.0",
+    version="1.2.0",
+    lifespan=lifespan,
 )
 
 # CORS Middleware (Localhost-first)
@@ -40,6 +58,7 @@ api_v1_prefix = "/api/v1"
 app.include_router(chat_router, prefix=api_v1_prefix)
 app.include_router(conversations_router, prefix=api_v1_prefix)
 app.include_router(research_router, prefix=api_v1_prefix)
+app.include_router(knowledge_router, prefix=api_v1_prefix)
 
 
 async def _check_search_health() -> tuple[bool, str]:
@@ -70,6 +89,7 @@ async def health_check() -> dict:
         r_llm_ok, r_llm_msg = llm_ok, f"LLM endpoint reachable. Model: {research_llm_factory.model_name}" if llm_ok else llm_msg
 
     search_ok, search_msg = await _check_search_health()
+    kg_ok, kg_msg = await knowledge_db.health_check() if knowledge_db.is_configured else (False, "Local hybrid corpus disabled")
     if settings.is_search_configured and not search_ok:
         logger.warning(f"Health check degraded - search unavailable: {search_msg}")
     if llm_factory.is_configured() and not llm_ok:
@@ -99,6 +119,11 @@ async def health_check() -> dict:
             "base_url": settings.SEARXNG_BASE_URL if settings.SEARCH_PROVIDER == "searxng" else None,
             "allow_unverified_fallback": settings.ALLOW_UNVERIFIED_FALLBACK,
             "message": search_msg,
+        },
+        "knowledge_db_status": {
+            "enabled": settings.ENABLE_LOCAL_HYBRID_CORPUS,
+            "reachable": kg_ok,
+            "message": kg_msg,
         },
     }
 

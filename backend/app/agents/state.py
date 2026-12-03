@@ -25,7 +25,9 @@ class ResearchState(BaseModel):
     clarification_prompt: str | None = None
 
     # Tiered search planning & retrieval
+    improved_query: str = ""
     research_plan: dict[str, Any] = Field(default_factory=dict)
+    graph_context: dict[str, Any] = Field(default_factory=dict)
     search_queries: list[str] = Field(default_factory=list)
     search_time_range: str | None = None
     search_tier: str = "official"

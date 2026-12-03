@@ -337,6 +337,11 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             "target_rules": [s for s in filtered_targets if "rule" in s.lower()],
             "search_intent_queries": clean_queries,
         }
+        topic_str = ", ".join(extracted_facts["gst_topics"][:3])
+        sec_str = " ".join(filtered_targets[:4])
+        improved_query = " ".join(
+            part for part in (sec_str, effective_query, f"({topic_str}, {extracted_facts['financial_year']})") if part
+        ).strip()
 
         dur = int((time.perf_counter() - t0) * 1000)
         summary = {
@@ -356,6 +361,7 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             "missing_facts": missing_facts,
             "needs_clarification": needs_clarification,
             "clarification_prompt": clarification_prompt or None,
+            "improved_query": improved_query,
             "research_plan": research_plan,
             "search_queries": clean_queries,
             "search_time_range": time_range,
