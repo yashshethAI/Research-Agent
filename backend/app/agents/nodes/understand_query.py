@@ -58,7 +58,7 @@ def _infer_gst_category(query: str, topics: list[str]) -> str:
     blob = f"{query} {' '.join(topics or [])}".lower()
     if any(k in blob for k in ("aggregate turnover", "registration", "section 22", "section 23", "section 24", "34/2023", "37/2023")):
         return "registration"
-    if any(k in blob for k in ("time of supply", "advance", "receipt voucher", "66/2017", "section 12(", "section 13(2)", "removal")):
+    if any(k in blob for k in ("time of supply", "advance", "receipt voucher", "voucher", "66/2017", "section 12(", "section 13(2)", "section 14", "removal")):
         return "time_of_supply"
     if any(k in blob for k in ("reverse charge", "rcm", "director", "advocate", "legal service", "13/2017", "140/10/2020")):
         return "rcm"
@@ -365,6 +365,12 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             if len(filtered_targets) >= _MAX_TARGET_SECTIONS:
                 break
 
+        if re.search(r"\b(?:eco|e-commerce)\b", query_lower):
+            for eco_target in ("Section 24(ix)", "Notification 34/2023-CT", "Notification 37/2023-CT"):
+                if eco_target.lower() not in seen_targets and len(filtered_targets) < _MAX_TARGET_SECTIONS:
+                    seen_targets.add(eco_target.lower())
+                    filtered_targets.append(eco_target)
+
         if needs_clarification:
             clean_queries: list[str] = []
         else:
@@ -392,7 +398,12 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             "taxpayer_type": parsed_plan.taxpayer_type or "Regular Registered Taxable Person",
             "effective_query": effective_query,
         }
-        calculated_metrics = run_deterministic_calculators(effective_query, extracted_facts)
+        try:
+            calculated_metrics = run_deterministic_calculators(effective_query, extracted_facts)
+        except Exception as calc_err:
+            logger.warning(f"Deterministic calculator extraction failed non-fatally: {calc_err}")
+            errors.append(make_node_error("understand_query", "calculators", calc_err))
+            calculated_metrics = []
         tx_dates = extracted_facts["transaction_dates"]
         assumptions = [
             (

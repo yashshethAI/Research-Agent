@@ -7,6 +7,7 @@ from backend.app.tools.calculators import (
     compute_rule37_reversal,
     compute_rule89_4_refund,
     evaluate_einvoice_applicability,
+    evaluate_time_of_supply,
     extract_gst_inclusive,
     run_deterministic_calculators,
 )
@@ -73,3 +74,70 @@ def test_dispatcher_detects_q19_and_q7_from_natural_language():
     assert calcs_q7
     assert calcs_q7[0]["result"]["b2b_export_irn_mandatory"] is True
     assert calcs_q7[0]["result"]["b2c_irn_mandatory"] is False
+
+
+def test_tier_a_fixes_prevent_double_counting_and_include_gst_tax_exclusion():
+    reg03 = (
+        "A client in Maharashtra earns ₹18 lakh from selling computers and ₹6 lakh from annual maintenance services "
+        "(total ₹24 lakh). Which threshold applies—₹20 lakh or ₹40 lakh?"
+    )
+    out03 = run_deterministic_calculators(reg03)
+    assert out03 and out03[0]["result"]["core_turnover_lakh"] == 24.0
+    assert out03[0]["result"]["applicable_threshold_lakh"] == 20.0
+
+    reg05 = (
+        "A registered person has ₹16 lakh outward taxable supplies, ₹5 lakh inward GTA services taxed under RCM, "
+        "and ₹2.88 lakh GST collected on invoices. What is their Section 2(6) aggregate turnover?"
+    )
+    out05 = run_deterministic_calculators(reg05)
+    assert out05 and out05[0]["result"]["core_turnover_lakh"] == 16.0
+
+    reg08 = "A business with ₹80 lakh turnover sells exclusively wholly-exempt goods under GST. Must it obtain registration under Section 22?"
+    assert run_deterministic_calculators(reg08) == []
+
+
+def test_category2_time_of_supply_calculator():
+    goods = evaluate_time_of_supply(
+        supply_type="goods",
+        event_date="2026-12-05",
+        advance_payment_date="2026-12-02",
+    )
+    assert goods["result"]["gst_on_advance_applicable"] is False
+    assert goods["result"]["invoice_due_date_removal"] == "2026-12-05"
+
+    svc_late = evaluate_time_of_supply(
+        supply_type="services",
+        event_date="2026-10-01",
+        invoice_date="2026-11-15",
+        balance_payment_date="2026-11-25",
+    )
+    assert svc_late["result"]["invoice_within_prescribed_period"] is False
+    assert svc_late["result"]["balance_time_of_supply"] == "2026-10-01"
+
+    rcm_svc = evaluate_time_of_supply(
+        supply_type="services",
+        invoice_date="2026-07-01",
+        balance_payment_date="2026-09-15",
+        reverse_charge=True,
+    )
+    assert rcm_svc["result"]["day_immediately_following_limit"] == "2026-08-31"
+    assert rcm_svc["result"]["time_of_supply"] == "2026-08-31"
+
+    missing = evaluate_time_of_supply(supply_type="services")
+    assert missing["status"] == "INSUFFICIENT_INPUTS"
+
+
+def test_dispatcher_ignores_words_ending_in_rs_and_bare_punctuation():
+    # Words like "suppliers,", "taxpayers,", "dealers,", "years," plus "Rs., " / "₹," must never raise ValueError
+    tricky_query = (
+        "For suppliers, dealers, taxpayers, and exporters over recent years, does turnover threshold under "
+        "Section 22 registration apply when invoices say Rs., nil or ₹, exempt?"
+    )
+    assert run_deterministic_calculators(tricky_query) == []
+
+    mixed_valid = (
+        "Taxpayers, suppliers, and dealers in Gujarat have ₹28 lakh taxable and ₹10 lakh exempt "
+        "plus Maharashtra ₹12 lakh under same PAN for registration turnover threshold."
+    )
+    res = run_deterministic_calculators(mixed_valid)
+    assert res and res[0]["result"]["core_turnover_lakh"] == 50.0

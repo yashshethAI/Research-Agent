@@ -23,6 +23,8 @@ def _load_cases(suite: str) -> list[dict[str, Any]]:
         path = ROOT_DIR / "benchmarks" / "baseline_20" / "questions.json"
     elif suite == "registration_15":
         path = ROOT_DIR / "benchmarks" / "category_gold" / "registration_15.json"
+    elif suite == "time_of_supply_12":
+        path = ROOT_DIR / "benchmarks" / "category_gold" / "time_of_supply_12.json"
     else:
         raise ValueError(f"Unknown benchmark suite: {suite}")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -131,6 +133,7 @@ def _run_offline_tier0(cases: list[dict[str, Any]], category_filter: str | None)
             query=case["query"],
             target_citations=case.get("expected_provisions") or [],
             transaction_date=case.get("transaction_date"),
+            category=category_filter or case.get("category"),
             limit=5,
         )
         dur_ms = int((time.perf_counter() - t0) * 1000)
@@ -150,7 +153,7 @@ def _run_offline_tier0(cases: list[dict[str, Any]], category_filter: str | None)
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Model-agnostic GST Practice Copilot benchmark runner.")
-    parser.add_argument("--suite", default="baseline_20", choices=["baseline_20", "registration_15"])
+    parser.add_argument("--suite", default="baseline_20", choices=["baseline_20", "registration_15", "time_of_supply_12"])
     parser.add_argument("--mode", default="tier0_offline", choices=["tier0_offline", "live"])
     parser.add_argument("--category", default=None, help="Filter cases by GST category (e.g. registration)")
     parser.add_argument("--case-id", default=None, help="Run only one case ID (e.g. REG-01)")

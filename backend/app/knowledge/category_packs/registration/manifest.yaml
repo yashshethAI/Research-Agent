@@ -1,20 +1,61 @@
 category: registration
 description: "Category 1: Registration, Section 2(6) PAN-wide Aggregate Turnover, Thresholds & ECO Exemptions"
-# Portal SPA landing pages (explore-act / cbic-content-mst slugs) render interactive table UI chrome rather
-# than full notification PDFs. Entries with `use_curated_seed: true` use verified curated units in SQLite
-# until replaced with a direct CBIC/IndiaCode `.pdf` URL or `local_path` to a downloaded official PDF.
 sources:
-  - document_id: cgst-act-2017-core
+  # Direct official CBIC Bare Act HTMLs (tax_repository) & direct Notification PDFs verified reachable over NAT64
+  - document_id: cbic-web-cgst-sec2
     document_type: ACT
-    document_number: "Act 12 of 2017"
-    title: "Central Goods and Services Tax Act, 2017 (Sections 2(6), 22, 23, 24, 25, 52)"
-    authority: "Parliament of India / CBIC"
+    document_number: "CGST Act Section 2 (Definitions incl. 2(6))"
+    title: "CGST Act, 2017 — Section 2 (CBIC Tax Repository Official HTML)"
+    authority: "CBIC Tax Information Portal"
     jurisdiction: Central
     issue_date: "2017-04-12"
     effective_from: "2017-07-01"
-    base_citation: "Section 22 CGST Act"
-    use_curated_seed: true
-    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-act"
+    base_citation: "Section 2(6)"
+    source_url: "https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/acts/2017_CGST_act/active/chapter1/section2_v1.00.html"
+
+  - document_id: cbic-web-cgst-sec22
+    document_type: ACT
+    document_number: "CGST Act Section 22 (Registration Liability)"
+    title: "CGST Act, 2017 — Section 22 (CBIC Tax Repository Official HTML)"
+    authority: "CBIC Tax Information Portal"
+    jurisdiction: Central
+    issue_date: "2017-04-12"
+    effective_from: "2017-07-01"
+    base_citation: "Section 22"
+    source_url: "https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/acts/2017_CGST_act/active/chapter6/section22_v1.00.html"
+
+  - document_id: cbic-web-cgst-sec24
+    document_type: ACT
+    document_number: "CGST Act Section 24 (Compulsory Registration)"
+    title: "CGST Act, 2017 — Section 24 (CBIC Tax Repository Official HTML)"
+    authority: "CBIC Tax Information Portal"
+    jurisdiction: Central
+    issue_date: "2017-04-12"
+    effective_from: "2017-07-01"
+    base_citation: "Section 24"
+    source_url: "https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/acts/2017_CGST_act/active/chapter6/section24_v1.00.html"
+
+  - document_id: cbic-pdf-notif-34-2023
+    document_type: NOTIFICATION
+    document_number: "Notification No. 34/2023-Central Tax"
+    title: "ECO Small Intra-State Goods Exemption (CBIC Official PDF)"
+    authority: CBIC
+    jurisdiction: Central
+    issue_date: "2023-07-31"
+    effective_from: "2023-10-01"
+    base_citation: "Notification 34/2023-CT"
+    source_url: "https://taxinformation.cbic.gov.in/view-pdf/1009812/ENG/Notifications"
+
+  - document_id: gstcouncil-pdf-notif-37-2023
+    document_type: NOTIFICATION
+    document_number: "Notification No. 37/2023-Central Tax"
+    title: "ECO Special Procedure under Notification 34/2023-CT (GST Council Official PDF)"
+    authority: "GST Council / CBIC"
+    jurisdiction: Central
+    issue_date: "2023-08-04"
+    effective_from: "2023-10-01"
+    base_citation: "Notification 37/2023-CT"
+    source_url: "https://gstcouncil.gov.in/sites/default/files/2024-05/gst-ct-37-2023.pdf"
 
   - document_id: notif-10-2019-ct
     document_type: NOTIFICATION
@@ -25,30 +66,6 @@ sources:
     issue_date: "2019-03-07"
     effective_from: "2019-04-01"
     base_citation: "Notification 10/2019-CT"
-    use_curated_seed: true
-    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-notification"
-
-  - document_id: notif-34-2023-ct
-    document_type: NOTIFICATION
-    document_number: "Notification No. 34/2023-Central Tax"
-    title: "Exemption from Compulsory Registration for Intra-State Supplies of Goods via ECO"
-    authority: CBIC
-    jurisdiction: Central
-    issue_date: "2023-07-31"
-    effective_from: "2023-10-01"
-    base_citation: "Notification 34/2023-CT"
-    use_curated_seed: true
-    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-notification"
-
-  - document_id: notif-37-2023-ct
-    document_type: NOTIFICATION
-    document_number: "Notification No. 37/2023-Central Tax"
-    title: "Special Procedure for ECO Facilitating Supplies by Persons Exempt under Notification 34/2023-CT"
-    authority: CBIC
-    jurisdiction: Central
-    issue_date: "2023-08-04"
-    effective_from: "2023-10-01"
-    base_citation: "Notification 37/2023-CT"
     use_curated_seed: true
     source_url: "https://taxinformation.cbic.gov.in/content-page/explore-notification"
 

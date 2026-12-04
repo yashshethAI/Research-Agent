@@ -307,8 +307,10 @@ SEED_LEGAL_UNITS: list[dict[str, Any]] = [
         "status": "in_force",
         "sort_order": 25,
         "body_text": (
-            "Section 23(1): Any person engaged exclusively in the business of supplying goods or services not liable to tax or "
-            "wholly exempt from tax under CGST/IGST Act, or an agriculturist, shall not be liable to registration. "
+            "Section 23(1)(a) CGST Act (OVERRIDES Section 22(1) threshold & Notification 10/2019-CT): Any person engaged EXCLUSIVELY "
+            "in the business of supplying goods or services or both that are NOT liable to tax or WHOLLY EXEMPT from tax under the CGST Act "
+            "or IGST Act, or an agriculturist, SHALL NOT BE LIABLE TO REGISTRATION—regardless of how high their aggregate turnover is "
+            "(even ₹80 lakh or ₹5 crore exempt turnover does NOT trigger Section 22 registration). "
             "Section 23(2): Government may notify category of persons exempted from obtaining registration (overrides Section 22(1) "
             "and Section 24 per Finance Act, 2023 retrospective amendment w.e.f. 01-07-2017)."
         ),
@@ -673,6 +675,121 @@ SEED_LEGAL_UNITS: list[dict[str, Any]] = [
             "fees / sitting fees (TDS under Section 194J) attracts GST under RCM under Section 9(3) (NOT Section 9(5) or 9(4))."
         ),
     },
+    # --- IGST Nature of Supply (Section 7 Inter-State vs Section 8 Intra-State) ---
+    {
+        "unit_id": "igst-sec-7-8",
+        "document_id": "igst-act-2017-core",
+        "parent_unit_id": None,
+        "unit_type": "section",
+        "citation_key": "section 8 igst",
+        "citation_display": "Section 7 (Inter-State) & Section 8 (Intra-State) IGST Act, 2017",
+        "act_or_instrument": "IGST Act, 2017",
+        "heading": "Inter-State Supply (Section 7 IGST) vs Intra-State Supply (Section 8 IGST)",
+        "category": "place_of_supply_export",
+        "effective_from": "2017-07-01",
+        "effective_to": None,
+        "status": "in_force",
+        "sort_order": 105,
+        "body_text": (
+            "Section 7 IGST Act, 2017 governs INTER-STATE supply (where location of supplier and place of supply are in two different States/UTs, "
+            "imports, exports, SEZ supplies). "
+            "Section 8 IGST Act, 2017 governs INTRA-STATE supply (where location of supplier and place of supply of goods/services are in the SAME State "
+            "or same Union Territory, excluding SEZ/imports). NEVER confuse Section 7 (Inter-State) with Section 8 (Intra-State), and NEVER use CGST "
+            "Section 2(77) or 2(5) for nature of supply."
+        ),
+    },
+    # --- Category 2: Time of Supply & Invoicing ---
+    {
+        "unit_id": "cgst-sec-12-tos-goods",
+        "document_id": "cgst-act-2017-core",
+        "parent_unit_id": None,
+        "unit_type": "section",
+        "citation_key": "section 12(2)",
+        "citation_display": "Section 12(2) & 12(3) CGST Act, 2017 (Time of Supply of Goods)",
+        "act_or_instrument": "CGST Act, 2017",
+        "heading": "Time of Supply of Goods — Forward Charge, Notification 66/2017 Advance Relief & RCM Goods",
+        "category": "time_of_supply",
+        "effective_from": "2017-11-15",
+        "effective_to": None,
+        "status": "in_force",
+        "sort_order": 110,
+        "body_text": (
+            "Section 12(2) CGST Act: Time of supply of goods under forward charge is the EARLIER of (a) date of issue of invoice or last date "
+            "required under Section 31(1), OR (b) date of receipt of payment. HOWEVER, vide Notification No. 66/2017-Central Tax (w.e.f. 15-11-2017), "
+            "all registered persons (other than composition suppliers under Section 10) are EXEMPT from paying tax on advances received for supply of GOODS; "
+            "thus time of supply of goods is purely date of invoice or due date under Section 31(1) (before/at removal). "
+            "Section 12(3) (RCM on goods): Earliest of (a) date of receipt of goods, (b) date of payment, or (c) day immediately following 30 days from "
+            "date of invoice of supplier. Section 12(4) (Vouchers): date of issue if supply identifiable, else date of redemption."
+        ),
+    },
+    {
+        "unit_id": "cgst-sec-13-tos-services",
+        "document_id": "cgst-act-2017-core",
+        "parent_unit_id": None,
+        "unit_type": "section",
+        "citation_key": "section 13(2)",
+        "citation_display": "Section 13(2) & 13(3) CGST Act, 2017 (Time of Supply of Services)",
+        "act_or_instrument": "CGST Act, 2017",
+        "heading": "Time of Supply of Services — 30-Day Invoice Rule, Advance Taxability & 60-Day RCM",
+        "category": "time_of_supply",
+        "effective_from": "2017-07-01",
+        "effective_to": None,
+        "status": "in_force",
+        "sort_order": 111,
+        "body_text": (
+            "Section 13(2) CGST Act (Forward Charge Services): "
+            "(a) If invoice IS issued within prescribed period under Section 31(2) read with Rule 47 (30 days from date of supply of service, "
+            "or 45 days for banking/insurers): EARLIER of date of issue of invoice OR date of receipt of payment (advances ARE taxable!). "
+            "(b) If invoice is NOT issued within 30 days: EARLIER of date of provision/completion of service OR date of receipt of payment. "
+            "NOTE: Notification 66/2017-CT advance exemption applies ONLY to goods, NEVER to services. "
+            "Section 13(3) (RCM Services): EARLIER of date of payment OR day immediately following SIXTY (60) days from supplier's invoice "
+            "(for associated enterprises located outside India: earlier of entry in books of recipient or date of payment)."
+        ),
+    },
+    {
+        "unit_id": "cgst-sec-31-rule-47-50",
+        "document_id": "cgst-rules-2017-core",
+        "parent_unit_id": "cgst-sec-13-tos-services",
+        "unit_type": "rule",
+        "citation_key": "section 31(3)(d)",
+        "citation_display": "Section 31(1)/(2)/(3)(d) CGST Act & Rules 47, 50 CGST Rules",
+        "act_or_instrument": "CGST Act / Rules, 2017",
+        "heading": "Invoice Time Limits (Goods Removal vs 30-Day Services) & Receipt Voucher on Advances",
+        "category": "time_of_supply",
+        "effective_from": "2017-07-01",
+        "effective_to": None,
+        "status": "in_force",
+        "sort_order": 112,
+        "body_text": (
+            "Section 31(1)(a): For goods involving movement, tax invoice must be issued BEFORE or AT THE TIME OF REMOVAL of goods (NOT destination delivery). "
+            "Section 31(2) r/w Rule 47: For taxable services, invoice must be issued within 30 days from date of supply of service (45 days for banks/insurers). "
+            "Section 31(3)(d) r/w Rule 50: On receipt of advance payment for any supply (such as services), a registered person MUST issue a RECEIPT VOUCHER "
+            "containing prescribed Rule 50 particulars (not a tax invoice); if rate/nature of supply is indeterminate at receipt, 18% GST and inter-State apply."
+        ),
+    },
+    {
+        "unit_id": "cgst-sec-14-rate-change",
+        "document_id": "cgst-act-2017-core",
+        "parent_unit_id": None,
+        "unit_type": "section",
+        "citation_key": "section 14",
+        "citation_display": "Section 14 CGST Act, 2017 (Change in Rate of Tax)",
+        "act_or_instrument": "CGST Act, 2017",
+        "heading": "Time of Supply When There Is a Change in Rate of GST (Two-Out-of-Three Rule)",
+        "category": "time_of_supply",
+        "effective_from": "2017-07-01",
+        "effective_to": None,
+        "status": "in_force",
+        "sort_order": 113,
+        "body_text": (
+            "Section 14 CGST Act determines time of supply when GST rate changes across three events — (1) supply completed, (2) invoice issued, "
+            "(3) payment received: "
+            "(a) Where supply occurs BEFORE rate change: if invoice OR payment occurs after change (1 before, 2 after), earlier of invoice or payment (new rate); "
+            "if BOTH invoice AND payment occur before change, old rate applies; if BOTH occur after change, new rate applies. "
+            "(b) Where supply occurs AFTER rate change: if BOTH invoice AND payment occurred before change, old rate applies; otherwise new rate applies "
+            "(matching whichever 2 of the 3 events fall on the same side of the rate-change date)."
+        ),
+    },
 ]
 
 SEED_COMPANION_LINKS: list[tuple[str, str, str, str]] = [
@@ -685,6 +802,8 @@ SEED_COMPANION_LINKS: list[tuple[str, str, str, str]] = [
     ("section 16(2)", "rule 37", "linked_rule", "180-day non-payment ITC reversal + Section 50 interest"),
     ("section 16(2)", "rule 37a", "linked_rule", "Supplier GSTR-3B default reversal by 30 November"),
     ("rule 48(4)", "rule 48(4)", "companion_notification", "Notification 13/2020-CT ₹5 Cr lookback from FY 2017-18, B2B only"),
+    ("section 12(2)", "notification 66/2017-ct", "companion_notification", "Advance payment exemption for regular goods suppliers"),
+    ("section 13(2)", "section 31(3)(d)", "linked_rule", "30-day service invoice & Receipt Voucher under Rule 50"),
 ]
 
 # Authoritative existence & common-trap registry used by 4-state verifier & citation audit
@@ -704,7 +823,11 @@ SEED_STATUTORY_INDEX: list[tuple[str, str, str, str, str, str]] = [
     ("section 12(2) igst", "IGST Act, 2017", "Section 12(2) IGST Act", "General place of supply of domestic services", "active", ""),
     ("section 12(3) igst", "IGST Act, 2017", "Section 12(3) IGST Act", "Place of supply of immovable-property services", "active", ""),
     ("section 12(7) igst", "IGST Act, 2017", "Section 12(7) IGST Act", "Place of supply of event organization services", "active", ""),
-    ("section 13(2)", "CGST Act, 2017", "Section 13(2) CGST Act", "Time of supply of services", "active", ""),
+    ("section 12(3)", "CGST Act, 2017", "Section 12(3) CGST Act", "Time of supply of goods under RCM (30-day rule)", "active", ""),
+    ("section 12(4)", "CGST Act, 2017", "Section 12(4) CGST Act", "Time of supply of vouchers for goods", "active", ""),
+    ("section 13(2)", "CGST Act, 2017", "Section 13(2) CGST Act", "Time of supply of services (forward charge)", "active", ""),
+    ("section 13(3)", "CGST Act, 2017", "Section 13(3) CGST Act", "Time of supply of services under RCM (60-day rule)", "active", ""),
+    ("section 14", "CGST Act, 2017", "Section 14 CGST Act", "Time of supply on change in rate of tax", "active", ""),
     ("section 13(2) igst", "IGST Act, 2017", "Section 13(2) IGST Act", "Default cross-border place of supply (recipient location)", "active", ""),
     ("section 13(8)(b) igst", "IGST Act, 2017", "Section 13(8)(b) IGST Act", "Intermediary services POS (omitted w.e.f. 2026-03-30)", "omitted", "Omitted w.e.f. 30 March 2026; historical up to 29 March 2026."),
     ("section 15", "CGST Act, 2017", "Section 15 CGST Act", "Value of taxable supply & discounts 15(3)", "active", ""),
@@ -719,7 +842,9 @@ SEED_STATUTORY_INDEX: list[tuple[str, str, str, str, str, str]] = [
     ("section 24", "CGST Act, 2017", "Section 24 CGST Act", "Compulsory registration (incl. 24(ix) ECO)", "active", ""),
     ("section 25", "CGST Act, 2017", "Section 25 CGST Act", "Procedure for registration", "active", ""),
     ("section 31(1)(a)", "CGST Act, 2017", "Section 31(1)(a) CGST Act", "Tax invoice timing — removal of goods", "active", ""),
+    ("section 31(2)", "CGST Act, 2017", "Section 31(2) CGST Act", "Tax invoice timing — supply of services", "active", ""),
     ("section 31(3)(d)", "CGST Act, 2017", "Section 31(3)(d) CGST Act", "Receipt voucher on advance payment", "active", ""),
+    ("rule 47", "CGST Rules, 2017", "Rule 47 CGST Rules", "30-day time limit for issuing service tax invoice (45 days banks)", "active", ""),
     ("section 34", "CGST Act, 2017", "Section 34 CGST Act", "Credit and debit notes", "active", ""),
     ("section 37", "CGST Act, 2017", "Section 37 CGST Act", "Furnishing details of outward supplies (GSTR-1)", "active", ""),
     ("section 39", "CGST Act, 2017", "Section 39 CGST Act", "Furnishing of returns (GSTR-3B / GSTR-4)", "active", ""),

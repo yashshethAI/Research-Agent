@@ -1,0 +1,50 @@
+category: time_of_supply
+description: "Category 2: Time of Supply (Goods Sec 12, Services Sec 13, Rate Change Sec 14), Invoicing (Sec 31, Rules 46-50) & Notif 66/2017-CT"
+sources:
+  - document_id: cgst-sec-12-tos-goods
+    document_type: ACT
+    document_number: "CGST Act Section 12"
+    title: "Time of Supply of Goods"
+    authority: "Parliament of India / CBIC"
+    jurisdiction: Central
+    issue_date: "2017-04-12"
+    effective_from: "2017-07-01"
+    base_citation: "Section 12(2)"
+    use_curated_seed: true
+    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-act"
+
+  - document_id: cgst-sec-13-tos-services
+    document_type: ACT
+    document_number: "CGST Act Section 13"
+    title: "Time of Supply of Services"
+    authority: "Parliament of India / CBIC"
+    jurisdiction: Central
+    issue_date: "2017-04-12"
+    effective_from: "2017-07-01"
+    base_citation: "Section 13(2)"
+    use_curated_seed: true
+    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-act"
+
+  - document_id: cgst-sec-14-rate-change
+    document_type: ACT
+    document_number: "CGST Act Section 14"
+    title: "Change in Rate of Tax in Respect of Supply of Goods or Services"
+    authority: "Parliament of India / CBIC"
+    jurisdiction: Central
+    issue_date: "2017-04-12"
+    effective_from: "2017-07-01"
+    base_citation: "Section 14"
+    use_curated_seed: true
+    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-act"
+
+  - document_id: notif-66-2017-ct
+    document_type: NOTIFICATION
+    document_number: "Notification No. 66/2017-Central Tax"
+    title: "Exemption from Tax on Advances Received for Supply of Goods (Non-Composition)"
+    authority: CBIC
+    jurisdiction: Central
+    issue_date: "2017-11-15"
+    effective_from: "2017-11-15"
+    base_citation: "Notification 66/2017-CT"
+    use_curated_seed: true
+    source_url: "https://taxinformation.cbic.gov.in/content-page/explore-notification"

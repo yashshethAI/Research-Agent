@@ -163,3 +163,19 @@ def test_benchmark_runner_stateless_ids_and_summary():
     assert summary["avg_provision_score"] == 9.0
     assert summary["disallowed_trap_hits"] == 0
     assert summary["mean_latency_ms"] == 1000.0
+
+
+def test_ingest_corpus_direct_url_filter_and_igst_sec7_8_seed(tmp_path):
+    from scripts.ingest_corpus import is_direct_statutory_url
+
+    assert is_direct_statutory_url("https://taxinformation.cbic.gov.in/view-pdf/1009812/ENG/Notifications") is True
+    assert is_direct_statutory_url("https://gstcouncil.gov.in/sites/default/files/2024-05/gst-ct-37-2023.pdf") is True
+    assert is_direct_statutory_url("https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/acts/2017_CGST_act/active/chapter6/section22_v1.00.html") is True
+    assert is_direct_statutory_url("https://taxinformation.cbic.gov.in/content-page/explore-act") is False
+
+    store = KnowledgeStore(db_path=tmp_path / "cat2.sqlite")
+    igst_hits = store.search("intra-state supply Section 8 IGST Section 7 inter-state", target_citations=["Section 8 IGST"])
+    assert any("Section 7 IGST Act" in h["body_text"] and "Section 8 IGST Act" in h["body_text"] for h in igst_hits)
+
+    tos_hits = store.search("Section 13(3) RCM 60 days services", target_citations=["Section 13(2)"])
+    assert any("SIXTY (60) days" in h["body_text"] for h in tos_hits)

@@ -143,6 +143,7 @@ async def ingest_manifest(
     store: KnowledgeStore,
     allow_unverified: bool = False,
     playwright_timeout_ms: int = 40000,
+    raw_archive_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Fetches/reads documents defined in a category manifest.yaml and loads them into SQLite + FTS5."""
     data = yaml.safe_load(Path(manifest_path).read_text(encoding="utf-8")) or {}
@@ -158,6 +159,9 @@ async def ingest_manifest(
         "needs_review": 0,
     }
     now_iso = datetime.now(timezone.utc).isoformat()
+    archive_root = Path(raw_archive_dir) / category if raw_archive_dir else None
+    if archive_root is not None:
+        archive_root.mkdir(parents=True, exist_ok=True)
 
     for entry in entries:
         summary["processed"] += 1
@@ -194,9 +198,12 @@ async def ingest_manifest(
                     text = raw_bytes.decode("utf-8", errors="replace")
             else:
                 fetched = await safe_fetcher.fetch(url, allow_unverified=allow_unverified)
-                if "pdf" in (fetched.content_type or "").lower() or url.lower().endswith(".pdf"):
+                is_pdf = "pdf" in (fetched.content_type or "").lower() or url.lower().endswith(".pdf") or "/view-pdf/" in url.lower()
+                if is_pdf:
                     parsed = PDFParser.parse_pdf_bytes(fetched.content)
                     text = parsed.get("text") or ""
+                    if archive_root is not None and len(text.strip()) >= 150:
+                        (archive_root / f"{doc_id}.pdf").write_bytes(fetched.content)
                 else:
                     html = fetched.content.decode("utf-8", errors="replace")
                     parsed = HTMLParser.parse_html(html, base_url=url)
@@ -207,6 +214,8 @@ async def ingest_manifest(
                             html = rendered.content.decode("utf-8", errors="replace")
                             parsed = HTMLParser.parse_html(html, base_url=url)
                             text = parsed.get("text") or ""
+                    if archive_root is not None and not is_portal_table_chrome(text):
+                        (archive_root / f"{doc_id}.html").write_text(html, encoding="utf-8")
 
             content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
             eff_from = entry.get("effective_from") or parse_explicit_effective_date(text)

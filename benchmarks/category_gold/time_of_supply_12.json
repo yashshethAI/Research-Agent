@@ -1,0 +1,102 @@
+[
+  {
+    "id": "TOS-01",
+    "topic": "Invoice due date (removal vs delivery) & advance exemption for goods",
+    "category": "time_of_supply",
+    "query": "In December 2026, a regular registered manufacturer of goods receives a ₹50,000 advance on 2 December 2026, removes goods from the factory on 5 December 2026, and delivers them at the buyer's premises on 8 December 2026. What is the invoice due date and is GST payable on the advance?",
+    "transaction_date": "2026-12-05",
+    "expected_provisions": ["Section 31(1)(a)", "Section 12(2)", "Notification 66/2017"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-02",
+    "topic": "Time of supply for services with advance, 30-day invoice, and balance",
+    "category": "time_of_supply",
+    "query": "For a taxable service contract of ₹1,00,000 + 18% GST, an advance of ₹40,000 is received on 5 Dec 2026, service completed 18 Dec, invoice issued 20 Dec, and balance received 28 Dec. Determine Time of Supply and receipt voucher compliance.",
+    "transaction_date": "2026-12-20",
+    "expected_provisions": ["Section 13(2)", "Section 31(3)(d)", "Rule 50", "Rule 47"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-03",
+    "topic": "Services invoice issued AFTER 30 days under Section 13(2)(b)",
+    "category": "time_of_supply",
+    "query": "A taxable consultancy service is completed on 1 October 2026, the invoice is issued on 15 November 2026 (after 30 days), and payment is received on 25 November 2026. What is the Time of Supply under Section 13(2)?",
+    "transaction_date": "2026-11-15",
+    "expected_provisions": ["Section 13(2)", "Rule 47", "Section 31(2)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-04",
+    "topic": "Reverse Charge Mechanism (RCM) goods 30-day rule under Section 12(3)",
+    "category": "time_of_supply",
+    "query": "Under RCM for goods, supplier issued invoice on 1 May 2026, buyer received goods on 10 June 2026, and made payment on 20 June 2026. Determine Time of Supply under Section 12(3).",
+    "transaction_date": "2026-06-10",
+    "expected_provisions": ["Section 12(3)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-05",
+    "topic": "Reverse Charge Mechanism (RCM) services 60-day rule under Section 13(3)",
+    "category": "time_of_supply",
+    "query": "Under RCM for advocate legal services, supplier issued invoice on 1 July 2026 and the registered company paid the fee on 15 September 2026 (after 60 days). Determine Time of Supply under Section 13(3).",
+    "transaction_date": "2026-09-15",
+    "expected_provisions": ["Section 13(3)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-06",
+    "topic": "Composition dealer goods advance still taxable (Notification 66/2017 exclusion)",
+    "category": "time_of_supply",
+    "query": "Does Notification No. 66/2017-Central Tax exempt a composition dealer under Section 10 from paying tax on advances received for supply of goods?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Notification 66/2017", "Section 12(2)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-07",
+    "topic": "Vouchers identifiable vs unidentifiable under Section 12(4)",
+    "category": "time_of_supply",
+    "query": "A retail store issues gift vouchers redeemable against any unknown product later in its store. What is the Time of Supply—date of voucher issue or redemption?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 12(4)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-08",
+    "topic": "Change in rate of GST under Section 14 (2-out-of-3 rule)",
+    "category": "time_of_supply",
+    "query": "Goods were supplied on 25 June 2026 before a GST rate increase on 1 July 2026, while both the invoice was issued on 3 July 2026 and payment was received on 8 July 2026. Which GST rate applies under Section 14?",
+    "transaction_date": "2026-07-03",
+    "expected_provisions": ["Section 14"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-09",
+    "topic": "Receipt voucher rate when tax rate/place of supply unknown under Rule 50",
+    "category": "time_of_supply",
+    "query": "A service provider receives an advance before finalising the GST rate and place of supply. What voucher must be issued and what default GST rate/nature applies under Rule 50?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 31(3)(d)", "Rule 50"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "TOS-10",
+    "topic": "Insufficient dates check for Time of Supply calculation",
+    "category": "time_of_supply",
+    "query": "A business received an advance for services without specifying invoice issue date, completion date, or advance payment date. What dates are needed to determine exact Time of Supply under Section 13(2)?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 13(2)", "Rule 47"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  }
+]
