@@ -6,6 +6,7 @@ from backend.app.core.config import settings
 from backend.app.llm.factory import (
     LLMFactory,
     LLMNotConfiguredError,
+    apply_qwen3_no_think_prefix,
     invoke_llm_with_streaming,
     research_llm_factory,
 )
@@ -156,3 +157,13 @@ async def test_invoke_llm_with_streaming_and_fallback():
 
     assert await invoke_llm_with_streaming(_StreamingStub(), []) == "Part 1 Part 2"
     assert await invoke_llm_with_streaming(_InvokeStub(), []) == "Fallback response"
+
+
+def test_apply_qwen3_no_think_prefix_targets_only_legacy_qwen3():
+    prompt = "Analyze GST query"
+    assert apply_qwen3_no_think_prefix(prompt, "qwen3:14b").startswith("/no_think\n")
+    assert apply_qwen3_no_think_prefix(prompt, "Qwen/Qwen3-30B-A3B").startswith("/no_think\n")
+    assert apply_qwen3_no_think_prefix(prompt, "qwen3").startswith("/no_think\n")
+    assert apply_qwen3_no_think_prefix(prompt, "qwen3.8:27b") == prompt
+    assert apply_qwen3_no_think_prefix(prompt, "qwen3.5:27b") == prompt
+    assert apply_qwen3_no_think_prefix(prompt, "gemma4:26b") == prompt

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
@@ -233,6 +234,17 @@ async def invoke_llm_with_streaming(llm: Any, messages: list[Any]) -> str:
     response = await llm.ainvoke(messages)
     content = getattr(response, "content", response)
     return content if isinstance(content, str) else str(content)
+
+
+_LEGACY_QWEN3_MODEL_RE = re.compile(r"(?:^|[/:-])qwen3(?:$|[:/-])")
+
+
+def apply_qwen3_no_think_prefix(prompt: str, model_name: str | None) -> str:
+    """Prepends /no_think only for legacy Qwen3 models (excluding Qwen3.5+/3.8+ variants)."""
+    name = (model_name or "").strip().lower()
+    if _LEGACY_QWEN3_MODEL_RE.search(name):
+        return f"/no_think\n{prompt}"
+    return prompt
 
 
 # Global factory instances

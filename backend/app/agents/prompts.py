@@ -21,7 +21,7 @@ JSON KEYS (emit in this exact order; keep flat):
 - "gst_topics": list of 1-3 short GST legal topics (e.g. ["Intermediary Services", "Section 13(8)(b) IGST"]).
 - "financial_year": relevant FY string (e.g. "FY 2020-21") or "{current_fy}" if unspecified (do NOT ask user for FY).
 - "taxpayer_type": e.g. "Regular Registered Taxable Person", "Composition Dealer", "SEZ Unit", "Exporter" (assume "Regular Registered Taxable Person" if unspecified; do NOT ask).
-- "target_sections": ONLY exact Section/Rule/Act strings explicitly mentioned in the query or 100% certain. NEVER invent Notification or Circular numbers (return [] if unsure).
+- "target_sections": list of AT MOST 5 exact Section/Rule/Act strings explicitly mentioned in the query or 100% certain (NEVER enumerate rule ranges or alphabetical variants like 46A, 46B, 46C...; NEVER invent Notification or Circular numbers; return [] if unsure).
 - "stated_facts": list all concrete facts already given in Query or Context—actor/role, supply type, counterparty/payer, amounts, dates/months, and negative facts ("without", "no", "not").
 - "search_queries": ALWAYS 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity and target relevant Acts, CGST/IGST Rules, Notifications, or High Court/Supreme Court judgments (for multi-date queries, search statutory amendments effective between those dates).
 - "missing_facts": DEFAULT []. Copy NOTHING from "stated_facts" and NEVER question or re-confirm stated roles/payment sources. Add an item ONLY if the Query is a bare fragment missing the entire core transaction or period so no statutory search can help.

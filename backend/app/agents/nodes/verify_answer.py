@@ -19,7 +19,12 @@ from backend.app.core.logging_utils import (
     set_log_context,
     strip_thinking_tags,
 )
-from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory, research_llm_factory
+from backend.app.llm.factory import (
+    apply_qwen3_no_think_prefix,
+    invoke_llm_with_streaming,
+    llm_factory,
+    research_llm_factory,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +188,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
             advisory=draft[:3500],
             evidence=evidence_text,
         )
-        if "qwen3" in (factory.model_name or "").lower():
-            prompt = f"/no_think\n{prompt}"
+        prompt = apply_qwen3_no_think_prefix(prompt, factory.model_name)
 
         try:
             try:

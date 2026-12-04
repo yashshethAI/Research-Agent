@@ -694,3 +694,58 @@ def test_resolve_doc_tier_preserves_secondary_tier_during_official_pass():
     assert _resolve_doc_tier("https://www.taxmann.com/post/blog/rule-86a", "official") == "verified_secondary"
     assert _resolve_doc_tier("https://indiankanoon.org/doc/12345/", "official") == "verified_secondary"
     assert _resolve_doc_tier("https://taxinformation.cbic.gov.in/rule86a.html", "official") == "official"
+
+
+@pytest.mark.asyncio
+async def test_understand_query_caps_runaway_target_sections(monkeypatch):
+    import json
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    fabricated = ["CGST Rule 46A", "CGST Rule 46A"] + [f"CGST Rule 46{chr(65 + i)}" for i in range(26)]
+
+    class _RunawayTargetsLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=json.dumps(
+                    {
+                        "gst_topics": ["E-Invoicing"],
+                        "financial_year": "FY 2026-27",
+                        "taxpayer_type": "Regular Registered Taxable Person",
+                        "target_sections": fabricated,
+                        "needs_clarification": False,
+                        "clarification_question": "",
+                        "missing_facts": [],
+                        "search_queries": ["e-invoicing turnover threshold FY 2026-27"],
+                        "time_range": None,
+                    }
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _RunawayTargetsLLM())
+    out = await understand_query_node(ResearchState(query="Is e-invoicing mandatory for 6 crore turnover?"))
+    targets = out["research_plan"]["target_sections"]
+    assert len(targets) == 6
+    assert len(set(targets)) == 6
+
+
+@pytest.mark.asyncio
+async def test_understand_query_falls_back_on_wall_clock_timeout(monkeypatch):
+    import asyncio
+
+    import backend.app.agents.nodes.understand_query as uq_mod
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(uq_mod, "_CALL1_MAX_WALL_CLOCK_S", 0.05)
+
+    class _SlowPlannerLLM:
+        async def astream(self, messages):
+            await asyncio.sleep(0.5)
+            yield SimpleNamespace(content="{}")
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _SlowPlannerLLM())
+    out = await understand_query_node(ResearchState(query="Is e-invoicing mandatory under Rule 48(4)?"))
+    assert len(out["search_queries"]) >= 1
+    assert any(err["substep"] == "llm_call" for err in out["node_errors"])

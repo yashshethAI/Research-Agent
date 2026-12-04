@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -19,11 +20,19 @@ from backend.app.core.logging_utils import (
     set_log_context,
     strip_thinking_tags,
 )
-from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory, research_llm_factory
+from backend.app.llm.factory import (
+    apply_qwen3_no_think_prefix,
+    invoke_llm_with_streaming,
+    llm_factory,
+    research_llm_factory,
+)
 from backend.app.storage.conversations import conversation_storage
 from backend.app.tools.evidence_extractor import normalize_llm_search_queries
 
 logger = logging.getLogger(__name__)
+
+_MAX_TARGET_SECTIONS = 6
+_CALL1_MAX_WALL_CLOCK_S = 90.0
 
 
 class _QueryPlanSchema(BaseModel):
@@ -250,17 +259,20 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             context=history_ctx,
             query=effective_query,
         )
-        if "qwen3" in (research_llm_factory.model_name or "").lower():
-            prompt = f"/no_think\n{prompt}"
+        prompt = apply_qwen3_no_think_prefix(prompt, research_llm_factory.model_name)
 
         try:
             llm = research_llm_factory.get_chat_model()
-            raw_text = await invoke_llm_with_streaming(
-                llm,
-                [
-                    SystemMessage(content="Return valid JSON only. No explanations outside JSON."),
-                    HumanMessage(content=prompt),
-                ],
+            call_timeout = min(float(research_llm_factory.timeout), _CALL1_MAX_WALL_CLOCK_S)
+            raw_text = await asyncio.wait_for(
+                invoke_llm_with_streaming(
+                    llm,
+                    [
+                        SystemMessage(content="Return valid JSON only. No explanations outside JSON."),
+                        HumanMessage(content=prompt),
+                    ],
+                ),
+                timeout=call_timeout,
             )
             cleaned_text, think_chars = strip_thinking_tags(raw_text)
             if think_chars:
@@ -289,9 +301,10 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             else:
                 needs_clarification = False
 
-        # Strip hallucinated Notification/Circular numbers from target_sections if absent from query
+        # Strip hallucinated Notification/Circular numbers and cap/dedupe to block enumeration loops
         query_lower = effective_query.lower()
         filtered_targets: list[str] = []
+        seen_targets: set[str] = set()
         for t in parsed_plan.target_sections:
             t_clean = t.strip()
             if not t_clean:
@@ -300,7 +313,13 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
                 num in query_lower for num in re.findall(r"\d+/\d{4}", t_clean)
             ):
                 continue
+            target_key = t_clean.lower()
+            if target_key in seen_targets:
+                continue
+            seen_targets.add(target_key)
             filtered_targets.append(t_clean)
+            if len(filtered_targets) >= _MAX_TARGET_SECTIONS:
+                break
 
         if needs_clarification:
             clean_queries: list[str] = []
