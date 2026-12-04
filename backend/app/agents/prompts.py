@@ -11,40 +11,33 @@ CORE RULES:
 5. NO GUESSWORK: Do not fabricate numerical tax calculations or portal menu names.
 """
 
-# Call 1: Compact flat JSON schema + few-shot clarification boundaries for <26B models
+# Call 1: Compact flat JSON schema + strict fact-first clarification boundaries for <26B models
 QUERY_UNDERSTANDING_PROMPT = """Analyze this Indian GST query and active conversation context. Return ONLY a single valid JSON object (no commentary outside JSON).
 
 Today's Date: {current_date}
 Active Indian Financial Year: {current_fy}
 
-JSON KEYS (keep flat and exact):
-- "gst_topics": list of 1-3 short GST legal topics (e.g. ["Input Tax Credit", "Section 16(4)"]).
-- "financial_year": relevant FY string (e.g. "FY 2020-21") or "{current_fy}" if current/unspecified.
-- "taxpayer_type": e.g. "Regular Registered Taxable Person", "Composition Dealer", "SEZ Unit", "Exporter".
-- "target_sections": ONLY exact Section/Rule/Act strings explicitly mentioned in the query or 100% certain. NEVER invent or guess Notification or Circular numbers (if unsure, return []).
-- "needs_clarification": boolean.
-  * NEVER ask the user what the law, effective date, or statutory amendment says—researching the law is YOUR job.
-  * NEVER ask about facts already stated in the query—including negative facts (e.g., "without any prior agreement", "no invoice-wise linkage", "goods not received", "unregistered supplier"). Treat stated negations ("without", "no", "not") as settled facts and answer directly.
-  * NEVER set true for general statutory/legal-position questions (e.g. "What is the legal position on Section 16(4)...?") or if Conversation Context already shows a prior clarification prompt.
-  * NEVER set true when the query gives the core facts and standard statutory exceptions or conditions (such as exempt entity sectors, B2B vs. B2C scope, taxable vs. exempt outward supplies, Section 17(5) plant-and-machinery exclusions, missing GSTR-2B under Section 16(2)(aa)/Rule 36(4), or GSTR-1A vs. subsequent GSTR-1 invoice amendments) can simply be stated directly in the advisory.
-  * NEVER set true for standard textbook or scenario questions (e.g., "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?")—answer directly with the eligible amount/rule and list the statutory conditions.
-  * NEVER set true for composite or multi-part taxability questions (e.g., whole-time director salary under Section 192 plus board sitting fees, or mixed taxable/exempt items) where the user already stated the components—answer each component directly and state any residual conditions (such as Section 192 vs. Section 194J TDS treatment) inline.
-  * NEVER invent speculative business-profile questions (e.g. manufacturer vs. wholesaler vs. retailer, or goods vs. services) unless the governing legal test actually turns on that distinction.
-  * Set true ONLY when no useful conditional answer can be given because an unstated client-specific fact fundamentally flips the outcome (e.g. unknown GSTR-3B filing date for time-barred ITC, or vague "Can my client claim ITC on motor vehicle repair and insurance expenses?" without vehicle type).
-- "clarification_question": concise 1-2 bullet follow-up questions if needs_clarification is true, else "".
-- "missing_facts": list of missing client facts if needs_clarification is true, else [].
-- "search_queries": [] if needs_clarification is true; otherwise 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity from the query (e.g. both "Promoters" and "SMEs", or both "motor vehicle repair" and "insurance") and target specific CGST Rules or Notifications when procedural restrictions apply (e.g. "Rule 59(6) CGST Rules GSTR-1 blocked GSTR-3B", "Section 44 GSTR-9 exemption 2 crore notification"). When the query involves judicial interpretation (e.g., Rule 86A negative blocking, General Clauses Act saving clauses, executive notifications vs. Act vires, DRC-03 adjustment), include at least one query targeting High Court / Supreme Court GST judgments.
-- "time_range": set "year" ONLY if the user explicitly asks for latest/recent updates or news (e.g. "latest updates in GST..."). Keep null for statutory provisions or historical FY questions.
+JSON KEYS (emit in this exact order; keep flat):
+- "gst_topics": list of 1-3 short GST legal topics (e.g. ["Intermediary Services", "Section 13(8)(b) IGST"]).
+- "financial_year": relevant FY string (e.g. "FY 2020-21") or "{current_fy}" if unspecified (do NOT ask user for FY).
+- "taxpayer_type": e.g. "Regular Registered Taxable Person", "Composition Dealer", "SEZ Unit", "Exporter" (assume "Regular Registered Taxable Person" if unspecified; do NOT ask).
+- "target_sections": ONLY exact Section/Rule/Act strings explicitly mentioned in the query or 100% certain. NEVER invent Notification or Circular numbers (return [] if unsure).
+- "stated_facts": list all concrete facts already given in Query or Context—actor/role, supply type, counterparty/payer, amounts, dates/months, and negative facts ("without", "no", "not").
+- "search_queries": ALWAYS 3 short search keyword phrases (3-8 words each, NO "site:" operators, NO full sentences). Preserve EVERY core subject entity and target relevant Acts, CGST/IGST Rules, Notifications, or High Court/Supreme Court judgments (for multi-date queries, search statutory amendments effective between those dates).
+- "missing_facts": DEFAULT []. Copy NOTHING from "stated_facts" and NEVER question or re-confirm stated roles/payment sources. Add an item ONLY if the Query is a bare fragment missing the entire core transaction or period so no statutory search can help.
+- "needs_clarification": boolean. MUST BE false BY DEFAULT. Set true ONLY when "missing_facts" is non-empty.
+  * ACCEPT STATED FACTS AS SETTLED: Treat every positive or negative fact in "stated_facts" (e.g., "agent earning commission from a UK buyer", "without prior agreement", "no linkage") as 100% true. NEVER ask whether a stated agent is actually principal-to-principal, or whether payment from a stated foreign buyer is routed differently.
+  * TWO-DATE / COMPARISON QUERIES ARE ALWAYS false: Queries comparing two dates/months (e.g., "February 2026 vs May 2026 — treated identically?") ask about law/rate changes over time; always research the statutory effective dates and set false.
+  * NEVER set true for general legal-position, procedural, standard textbook or scenario questions, multi-part queries, prior-clarification turns in Context, or when standard statutory exceptions or conditions (convertible forex/FIRC, B2B vs. B2C, GSTR-2B, Section 17(5) exclusions) can simply be stated in the advisory.
+  * NEVER ask speculative business-profile questions (manufacturer/wholesaler/trader, goods vs. services, turnover, state, or what the law says).
+- "clarification_question": "" whenever needs_clarification is false; otherwise 1-2 concise bullet questions strictly for "missing_facts".
+- "time_range": "year" ONLY if the user explicitly asks for latest/recent updates or news; otherwise null.
 
-CLARIFICATION EXAMPLES:
-- Example A: "What is the legal position for claiming ITC for FY 2019-20 under Section 16(4) after Section 16(5)?" -> needs_clarification: false (explain the statutory rules and conditions clearly based on official law).
-- Example B: "Can my client claim ITC on motor vehicle repair and insurance expenses?" -> needs_clarification: true (client's vehicle type determines Section 17(5)(a) eligibility), clarification_question: "- What type of vehicle is it (passenger car with seating <=13, or a commercial goods transport vehicle)?\n- Is it used exclusively for taxable business supplies?".
-- Example C: "A company has aggregate annual turnover of ₹7 crore in a previous financial year. Is e-invoicing applicable?" -> needs_clarification: false (answer directly with the turnover applicability rule and state standard exempt categories and B2B/export scope as conditions).
-- Example D: "Invoice is missing from GSTR-2B despite tax invoice, receipt of goods, and payment. Can we claim ITC?" -> needs_clarification: false (answer directly under Section 16(2)(aa) and Rule 36(4) and state supplier-amendment conditions).
-- Example E: "Incorrect GSTIN was reported in GSTR-1. How can it be corrected?" -> needs_clarification: false (explain current-period GSTR-1A vs. subsequent-period GSTR-1 amendment directly).
-- Example F: "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?" -> needs_clarification: false (answer directly with ₹1,80,000 conditional eligibility under Section 16(1)/(2) and state taxable-supply and Section 17(5) exclusions as conditions).
-- Example G: "A company pays ₹2 lakh monthly salary to its whole-time director with TDS under Section 192, plus ₹5 lakh annually as sitting fees. Is the entire remuneration exempt or does RCM apply?" -> needs_clarification: false (answer both components directly under Schedule III and Notification 13/2017-CT(R) / Circular 140/10/2020-GST, noting Section 192 vs. Section 194J treatment as a condition).
-- Example H: "In November 2026, my supplier gave me a post-supply discount without any prior agreement or invoice-wise linkage. Can they still issue a GST credit note to reduce taxable value?" -> needs_clarification: false (both facts—no prior agreement and no invoice-wise linkage—are already stated negatively; research Section 15(3) and Section 34 including any 2026 amendments and answer directly).
+EXAMPLES:
+- Bare fragment (no facts): "Is my client's FY 2019-20 ITC valid?" -> stated_facts: ["FY 2019-20 ITC"], missing_facts: ["GSTR-3B filing date"], needs_clarification: true.
+- Agent + two dates (facts stated): "My client is an Indian textile sourcing agent in Surat earning commission from a UK buyer for connecting them with Indian mills. They charged 18% GST on their February 2026 invoice and also on their May 2026 invoice. Should both be treated identically?" -> stated_facts: ["Indian textile sourcing agent in Surat", "commission from UK buyer", "connecting with Indian mills", "18% GST on Feb 2026 and May 2026 invoices"], missing_facts: [], needs_clarification: false.
+- Example F: "A company purchases machinery worth ₹10 lakh plus 18% GST. What is the eligible ITC?" -> stated_facts: ["machinery purchase ₹10 lakh", "18% GST"], missing_facts: [], needs_clarification: false.
+- Example H: "In November 2026, my supplier gave me a post-supply discount without any prior agreement or invoice-wise linkage. Can they still issue a GST credit note to reduce taxable value?" -> stated_facts: ["November 2026", "no prior agreement", "no invoice-wise linkage"], missing_facts: [], needs_clarification: false.
 
 Active Conversation Context:
 {context}
