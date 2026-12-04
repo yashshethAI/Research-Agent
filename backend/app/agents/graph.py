@@ -29,6 +29,13 @@ def route_after_retrieval(state: ResearchState) -> str:
     return "synthesize"
 
 
+def route_after_verification(state: ResearchState) -> str:
+    """Triggers at most one bounded targeted re-retrieval pass when verifier detects MISSING_EVIDENCE."""
+    if state.verification_followup_queries and state.verification_retrieval_attempts <= 1:
+        return "re_retrieve"
+    return "validate"
+
+
 def create_gst_research_graph() -> StateGraph:
     """Constructs the clean 5-node LangGraph for tiered GST legal research."""
     builder = StateGraph(ResearchState)
@@ -58,7 +65,14 @@ def create_gst_research_graph() -> StateGraph:
         },
     )
     builder.add_edge("synthesize_answer", "verify_answer")
-    builder.add_edge("verify_answer", "validate_citations")
+    builder.add_conditional_edges(
+        "verify_answer",
+        route_after_verification,
+        {
+            "re_retrieve": "retrieve_evidence",
+            "validate": "validate_citations",
+        },
+    )
     builder.add_edge("validate_citations", "save_session")
     builder.add_edge("save_session", END)
 

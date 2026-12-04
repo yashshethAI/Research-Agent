@@ -749,3 +749,124 @@ async def test_understand_query_falls_back_on_wall_clock_timeout(monkeypatch):
     out = await understand_query_node(ResearchState(query="Is e-invoicing mandatory under Rule 48(4)?"))
     assert len(out["search_queries"]) >= 1
     assert any(err["substep"] == "llm_call" for err in out["node_errors"])
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_triggers_targeted_reretrieval_on_missing_valid_rule(monkeypatch, tmp_path):
+    from backend.app.agents.graph import route_after_verification
+    from backend.app.agents.nodes.verify_answer import verify_answer_node
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "risk_only")
+    monkeypatch.setattr(settings, "KNOWLEDGE_DB_PATH", str(tmp_path / "kdb.sqlite"))
+
+    class _MissingEvidenceLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=(
+                    '{"status": "WARN", "issues": [{'
+                    '"claim": "Rule 37A", "state": "MISSING_EVIDENCE", '
+                    '"severity": "MINOR", "source_id": "", '
+                    '"correction": "Rule 37A text missing from snippets.", '
+                    '"suggested_query": "Rule 37A CGST Rules 30 November"}]}'
+                )
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None, reasoning_effort=None: _MissingEvidenceLLM())
+    state = ResearchState(
+        query="What is Rule 37A reversal deadline?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 16(2)(c)",
+                "url": "https://taxinformation.cbic.gov.in/sec16.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "Tax charged must be paid by 30 September.",
+            }
+        ],
+        final_report="- Under **Rule 37A**, reverse ITC by 30 November [SRC-001].",
+    )
+    out = await verify_answer_node(state)
+    assert out["verification_followup_queries"]
+    assert out["verification_retrieval_attempts"] == 1
+    assert route_after_verification(ResearchState(**{**state.model_dump(), **out})) == "re_retrieve"
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_and_validate_citations_catch_statutory_trap(monkeypatch, tmp_path):
+    from backend.app.agents.nodes.verify_answer import verify_answer_node
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "risk_only")
+    monkeypatch.setattr(settings, "VERIFY_AUTO_REPAIR", False)
+    monkeypatch.setattr(settings, "KNOWLEDGE_DB_PATH", str(tmp_path / "trap.sqlite"))
+
+    class _PassLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(content='{"status": "PASS", "issues": []}')
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None, reasoning_effort=None: _PassLLM())
+
+    trap_state = ResearchState(
+        query="Is this intra-State supply?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 8 IGST Act",
+                "url": "https://taxinformation.cbic.gov.in/sec8.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "excerpt": "Intra-State supply under Section 8 IGST Act.",
+            }
+        ],
+        final_report="- Defined under Section 2(77) CGST Act [SRC-001].",
+    )
+    v_out = await verify_answer_node(trap_state)
+    assert v_out["verification_result"]["status"] == "FAIL"
+    assert "Verification Audit Alert" in v_out["final_report"]
+
+    cit_out = await validate_citations_node(trap_state)
+    assert any("Statutory Trap Check" in c for c in cit_out["citation_validation"]["unverified_claims"])
+
+
+@pytest.mark.asyncio
+async def test_understand_query_populates_category_dates_and_calculators(monkeypatch):
+    import json
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+
+    class _PlannerLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(
+                content=json.dumps({
+                    "gst_topics": ["Aggregate Turnover", "Registration"],
+                    "financial_year": "FY 2026-27",
+                    "taxpayer_type": "Regular Registered Taxable Person",
+                    "target_sections": ["Section 2(6)", "Section 22(1)"],
+                    "needs_clarification": False,
+                    "clarification_question": "",
+                    "missing_facts": [],
+                    "search_queries": ["Section 2(6) aggregate turnover Section 22 registration"],
+                    "time_range": None,
+                })
+            )
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _PlannerLLM())
+    out = await understand_query_node(
+        ResearchState(
+            query=(
+                "In December 2026, Gujarat taxable ₹28 lakh, Gujarat exempt ₹18 lakh, "
+                "Maharashtra taxable ₹10 lakh, savings bank interest ₹2 lakh. Must they register?"
+            )
+        )
+    )
+    assert out["gst_category"] == "registration"
+    assert out["transaction_dates"] == ["2026-12-31"]
+    assert out["calculated_metrics"]
+    assert out["calculated_metrics"][0]["result"]["core_turnover_lakh"] == 56.0

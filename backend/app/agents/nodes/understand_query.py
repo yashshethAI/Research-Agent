@@ -20,6 +20,7 @@ from backend.app.core.logging_utils import (
     set_log_context,
     strip_thinking_tags,
 )
+from backend.app.knowledge.store import normalize_transaction_date
 from backend.app.llm.factory import (
     apply_qwen3_no_think_prefix,
     invoke_llm_with_streaming,
@@ -27,12 +28,55 @@ from backend.app.llm.factory import (
     research_llm_factory,
 )
 from backend.app.storage.conversations import conversation_storage
+from backend.app.tools.calculators import run_deterministic_calculators
 from backend.app.tools.evidence_extractor import normalize_llm_search_queries
 
 logger = logging.getLogger(__name__)
 
 _MAX_TARGET_SECTIONS = 6
 _CALL1_MAX_WALL_CLOCK_S = 90.0
+
+_DATE_SPAN_RE = re.compile(
+    r"\b(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December),?\s+20\d{2}\b"
+    r"|\b20\d{2}-\d{2}-\d{2}\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_transaction_dates(query: str) -> list[str]:
+    """Deterministically extracts normalized ISO transaction dates/periods mentioned in query."""
+    found: list[str] = []
+    for raw in _DATE_SPAN_RE.findall(query or ""):
+        iso = normalize_transaction_date(raw)
+        if iso and iso not in found:
+            found.append(iso)
+    return found
+
+
+def _infer_gst_category(query: str, topics: list[str]) -> str:
+    """Deterministically classifies query into a bounded GST category slice."""
+    blob = f"{query} {' '.join(topics or [])}".lower()
+    if any(k in blob for k in ("aggregate turnover", "registration", "section 22", "section 23", "section 24", "34/2023", "37/2023")):
+        return "registration"
+    if any(k in blob for k in ("time of supply", "advance", "receipt voucher", "66/2017", "section 12(", "section 13(2)", "removal")):
+        return "time_of_supply"
+    if any(k in blob for k in ("reverse charge", "rcm", "director", "advocate", "legal service", "13/2017", "140/10/2020")):
+        return "rcm"
+    if any(k in blob for k in ("place of supply", "intermediary", "13(8)(b)", "intra-state", "inter-state", "export of service")):
+        return "place_of_supply_export"
+    if any(k in blob for k in ("composite supply", "mixed supply", "principal supply", "section 8(", "gift hamper")):
+        return "composite_mixed"
+    if any(k in blob for k in ("input tax credit", "itc", "16(2)", "16(4)", "17(5)", "rule 37", "37a", "instalment", "lots")):
+        return "itc"
+    if any(k in blob for k in ("e-invoic", "einvoic", "irn", "rule 48(4)", "e-way")):
+        return "e_invoice_eway_bill"
+    if any(k in blob for k in ("gstr-1", "gstr-3b", "gstr-8", "rule 59", "rule 61", "rule 67", "tcs", "nil return")):
+        return "returns_tcs"
+    if any(k in blob for k in ("discount", "15(3)", "valuation", "rule 35", "inclusive")):
+        return "valuation"
+    if any(k in blob for k in ("refund", "lut", "rule 96a", "rule 89", "section 54")):
+        return "refunds_disputes"
+    return "general"
 
 
 class _QueryPlanSchema(BaseModel):
@@ -342,12 +386,20 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
 
         extracted_facts = {
             "gst_topics": parsed_plan.gst_topics or ["General GST Law"],
+            "gst_category": _infer_gst_category(effective_query, parsed_plan.gst_topics),
             "financial_year": parsed_plan.financial_year or current_fy,
+            "transaction_dates": _extract_transaction_dates(effective_query),
             "taxpayer_type": parsed_plan.taxpayer_type or "Regular Registered Taxable Person",
             "effective_query": effective_query,
         }
+        calculated_metrics = run_deterministic_calculators(effective_query, extracted_facts)
+        tx_dates = extracted_facts["transaction_dates"]
         assumptions = [
-            f"Evaluated for {extracted_facts['financial_year']} under active Indian GST law.",
+            (
+                f"Transaction/comparison date(s) extracted: {', '.join(tx_dates)}."
+                if tx_dates
+                else f"No explicit transaction date stated; evaluated against {extracted_facts['financial_year']} with date-boundary caveats where law changed."
+            ),
             f"Assumed taxpayer status: {extracted_facts['taxpayer_type']}.",
         ]
         research_plan = {
@@ -355,13 +407,18 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             "target_sections": filtered_targets,
             "target_rules": [s for s in filtered_targets if "rule" in s.lower()],
             "search_intent_queries": clean_queries,
+            "gst_category": extracted_facts["gst_category"],
+            "transaction_dates": tx_dates,
         }
 
         dur = int((time.perf_counter() - t0) * 1000)
         summary = {
             "topics": extracted_facts["gst_topics"],
+            "category": extracted_facts["gst_category"],
+            "transaction_dates": tx_dates,
             "needs_clarification": needs_clarification,
             "queries_count": len(clean_queries),
+            "calculators_run": len(calculated_metrics),
             "time_range": time_range,
         }
         trace.append(make_trace_entry("understand_query", state.search_tier, "ok", dur, summary))
@@ -370,11 +427,14 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
         return {
             "current_step": "understand_query",
             "messages": messages,
+            "gst_category": extracted_facts["gst_category"],
+            "transaction_dates": tx_dates,
             "extracted_facts": extracted_facts,
             "assumptions": assumptions,
             "missing_facts": missing_facts,
             "needs_clarification": needs_clarification,
             "clarification_prompt": clarification_prompt or None,
+            "calculated_metrics": calculated_metrics,
             "research_plan": research_plan,
             "search_queries": clean_queries,
             "search_time_range": time_range,

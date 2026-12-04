@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     RESEARCH_LLM_MAX_TOKENS: int | None = 700
     RESEARCH_LLM_REASONING_EFFORT: str | None = "none"
 
-    # Answer Verification (Call #3 — Conditional Micro-Audit for <30B Accuracy)
+    # Answer Verification (Call #3 — Conditional Claim-Level Audit)
     ENABLE_ANSWER_VERIFICATION: str = "risk_only"
     VERIFY_AUTO_REPAIR: bool = True
     VERIFY_LLM_MAX_TOKENS: int = 350
@@ -69,8 +69,13 @@ class Settings(BaseSettings):
     ENFORCE_OFFICIAL_DOMAINS: bool = True
     ALLOW_UNVERIFIED_FALLBACK: bool = False
     SOURCE_FETCH_TIMEOUT: int = 30
+    PLAYWRIGHT_TIMEOUT_MS: int = 20000
     SOURCE_CACHE_TTL_SECONDS: int = 21600
     MAX_SOURCE_SIZE_MB: int = 20
+
+    # Local Versioned Primary Legal Corpus (Tier 0 — SQLite + FTS5)
+    ENABLE_LOCAL_KNOWLEDGE_CORPUS: bool = True
+    KNOWLEDGE_DB_PATH: str | None = None
 
     # Storage
     DATA_DIR: str = "./data"

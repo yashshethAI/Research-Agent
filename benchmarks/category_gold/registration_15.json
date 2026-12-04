@@ -1,0 +1,102 @@
+[
+  {
+    "id": "REG-01",
+    "topic": "PAN-wide multi-State aggregate turnover + interest nuance",
+    "category": "registration",
+    "query": "In December 2026, a supplier in Gujarat has ₹28 lakh taxable supplies and ₹18 lakh exempt supplies in Gujarat, plus ₹10 lakh taxable supplies from Maharashtra under the same PAN, and ₹2 lakh savings bank interest. Must they register for GST?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 2(6)", "Section 22(1)", "Notification 12/2017"],
+    "disallowed_provisions": [],
+    "expected_calculation": {"core_turnover_lakh": 56.0, "with_interest_lakh": 58.0, "registration_required": true}
+  },
+  {
+    "id": "REG-02",
+    "topic": "Exclusive goods ₹40 lakh threshold (Notification 10/2019-CT)",
+    "category": "registration",
+    "query": "A trader in Gujarat dealing exclusively in intra-State taxable goods has ₹32 lakh aggregate turnover in FY 2026-27. Is GST registration mandatory?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Notification 10/2019", "Section 22(1)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-03",
+    "topic": "Mixed goods and services ₹20 lakh limit",
+    "category": "registration",
+    "query": "A client in Maharashtra earns ₹18 lakh from selling computers and ₹6 lakh from annual maintenance services (total ₹24 lakh). Which threshold applies—₹20 lakh or ₹40 lakh?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 22(1)", "Notification 10/2019"],
+    "disallowed_provisions": [],
+    "expected_calculation": {"core_turnover_lakh": 24.0, "applicable_threshold_lakh": 20.0, "registration_required": true}
+  },
+  {
+    "id": "REG-04",
+    "topic": "ECO small intra-State goods exemption + GSTR-8",
+    "category": "registration",
+    "query": "A small intra-State supplier of goods with ₹15 lakh turnover sells exclusively through an E-Commerce Operator (ECO) in December 2026. Is registration compulsory under Section 24(ix), and which return does the ECO file for TCS?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 24(ix)", "Notification 34/2023", "Notification 37/2023", "Rule 67", "GSTR-8"],
+    "disallowed_provisions": ["GSTR-6"],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-05",
+    "topic": "Section 2(6) exclusion of inward RCM and GST taxes",
+    "category": "registration",
+    "query": "A registered person has ₹16 lakh outward taxable supplies, ₹5 lakh inward GTA services taxed under RCM, and ₹2.88 lakh GST collected on invoices. What is their Section 2(6) aggregate turnover?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 2(6)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-06",
+    "topic": "Bank interest explanation under Notification 10/2019-CT vs Gujarat AAR",
+    "category": "registration",
+    "query": "An exclusive supplier of goods in Gujarat has ₹39 lakh sale of goods and ₹2 lakh fixed deposit bank interest. Explain how bank interest affects Notification 10/2019-CT vs Section 2(6) aggregate turnover.",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Notification 10/2019", "Section 2(6)", "Notification 12/2017"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-07",
+    "topic": "ECO exemption failure on multi-State or inter-State supply",
+    "category": "registration",
+    "query": "An unregistered small trader (₹12 lakh turnover) wants to sell goods across Gujarat and Rajasthan through an ECO under Notification 34/2023-CT. Is exemption available?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Notification 34/2023", "Notification 37/2023", "Section 24(ix)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-08",
+    "topic": "Section 23 exclusive exempt supplies override",
+    "category": "registration",
+    "query": "A business with ₹80 lakh turnover sells exclusively wholly-exempt goods under GST. Must it obtain registration under Section 22?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 23", "Section 22(1)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-09",
+    "topic": "ECO supplier providing services (ineligible for 34/2023 goods exemption)",
+    "category": "registration",
+    "query": "An independent interior designer supplies services (non-9(5)) with ₹10 lakh turnover via an e-commerce platform. Does Notification 34/2023-CT exempt them from Section 24(ix)?",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Section 24(ix)", "Notification 34/2023"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  },
+  {
+    "id": "REG-10",
+    "topic": "Two-date boundary check: ECO exemption before vs after 1 October 2023",
+    "category": "registration",
+    "query": "Compare intra-State goods supplies by a ₹14 lakh supplier through an ECO in June 2023 versus December 2026.",
+    "transaction_date": "2026-12-01",
+    "expected_provisions": ["Notification 34/2023", "Section 24(ix)"],
+    "disallowed_provisions": [],
+    "expected_calculation": null
+  }
+]

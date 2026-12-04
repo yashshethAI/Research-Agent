@@ -46,6 +46,10 @@ _CONTINUATION_END_RE = re.compile(
     r"(?:reproduced\s+below|namely\s*[:,-]|following\s*[:,-]|as\s+under)\s*[-:]*$",
     re.IGNORECASE,
 )
+_PROVISO_OR_EXPLANATION_RE = re.compile(
+    r"^\s*(?:Provided\s+(?:also\s+|further\s+)?that|Explanation\s*\d*\s*[:.—-])\b",
+    re.IGNORECASE,
+)
 _THRESHOLD_QUERY_RE = re.compile(
     r"\b(?:crore|lakh|threshold|turnover|limit|rate|exempt(?:ion)?)\b|\b(?:₹|rs\.?)\s*\d+",
     re.IGNORECASE,
@@ -454,16 +458,20 @@ def extract_relevant_passages(
         selected_indices.append(idx)
         budget_used += chunk_len + 6
 
-        # Pull immediate next chunk when a selected chunk introduces a reproduced clause
-        if (
-            _CONTINUATION_END_RE.search(chunks[idx].strip())
-            and idx + 1 < num_chunks
-            and (idx + 1) not in selected_indices
-            and len(selected_indices) < 4
-            and budget_used + len(chunks[idx + 1]) + 6 <= max_total_chars
-        ):
-            selected_indices.append(idx + 1)
-            budget_used += len(chunks[idx + 1]) + 6
+        # Pull immediate next chunk when a selected chunk introduces a reproduced clause or is followed by a proviso/explanation
+        for next_offset in (1, 2):
+            nxt = idx + next_offset
+            if nxt >= num_chunks or nxt in selected_indices or len(selected_indices) >= 5:
+                break
+            should_pull_next = (
+                (next_offset == 1 and _CONTINUATION_END_RE.search(chunks[idx].strip()))
+                or bool(_PROVISO_OR_EXPLANATION_RE.match(chunks[nxt]))
+            )
+            if should_pull_next and budget_used + len(chunks[nxt]) + 6 <= max_total_chars + 900:
+                selected_indices.append(nxt)
+                budget_used += len(chunks[nxt]) + 6
+            elif next_offset == 1:
+                break
 
         if len(selected_indices) >= 4 or budget_used >= max_total_chars:
             break

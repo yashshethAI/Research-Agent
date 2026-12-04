@@ -269,12 +269,15 @@ class SafeFetcher:
             logger.warning(f"Playwright SSRF check failed for {url}")
             return False
 
-    async def _render_urls_with_playwright(self, urls: list[str]) -> dict[str, str]:
+    async def _render_urls_with_playwright(
+        self, urls: list[str], timeout_ms: int | None = None
+    ) -> dict[str, str]:
         """Renders up to len(urls) pages concurrently inside one headless Chromium browser.
 
         Runs on an isolated ProactorEventLoop inside a worker thread on Windows so
         Playwright's subprocess transport works even when Uvicorn uses SelectorEventLoop.
         """
+        goto_timeout = int(timeout_ms or settings.PLAYWRIGHT_TIMEOUT_MS)
 
         async def _render_page(browser, url: str) -> tuple[str, str | None]:
             context = None
@@ -291,14 +294,18 @@ class SafeFetcher:
             try:
                 if hasattr(page, "route"):
                     async def _abort_heavy_assets(route):
-                        if route.request.resource_type in {"image", "media", "font"}:
+                        req_url_l = (route.request.url or "").lower()
+                        if route.request.resource_type in {"image", "media", "font"} or any(
+                            tracker in req_url_l
+                            for tracker in ("googletagmanager", "google-analytics", "doubleclick", "facebook.net", "hotjar")
+                        ):
                             await route.abort()
                         else:
                             await route.continue_()
 
                     await page.route("**/*", _abort_heavy_assets)
 
-                await page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout)
                 if hasattr(page, "wait_for_load_state"):
                     try:
                         await page.wait_for_load_state("networkidle", timeout=5000)
@@ -349,7 +356,7 @@ class SafeFetcher:
         return await asyncio.to_thread(_thread_entry)
 
     async def fetch_rendered_html_batch(
-        self, urls: list[str], max_urls: int = 3
+        self, urls: list[str], max_urls: int = 3, timeout_ms: int | None = None
     ) -> dict[str, FetchedDocument]:
         """Renders up to max_urls JS-heavy Tier 1/2 SPA pages in a single Chromium session."""
         if not urls:
@@ -373,7 +380,7 @@ class SafeFetcher:
             return {}
 
         try:
-            rendered_map = await self._render_urls_with_playwright(eligible)
+            rendered_map = await self._render_urls_with_playwright(eligible, timeout_ms=timeout_ms)
         except Exception as e:
             logger.error(f"Playwright batch rendering failed: {e}")
             return {}
@@ -403,13 +410,13 @@ class SafeFetcher:
             )
         return docs
 
-    async def fetch_rendered_html(self, url: str) -> FetchedDocument | None:
+    async def fetch_rendered_html(self, url: str, timeout_ms: int | None = None) -> FetchedDocument | None:
         """Renders a JS-heavy SPA page using headless Playwright Chromium.
 
         Strictly limited to Tier 1/2 allowlisted domains with anti-SSRF checks.
         Returns None if Playwright is unavailable or the domain is not allowlisted.
         """
-        rendered = await self.fetch_rendered_html_batch([url], max_urls=1)
+        rendered = await self.fetch_rendered_html_batch([url], max_urls=1, timeout_ms=timeout_ms)
         return rendered.get(url)
 
 

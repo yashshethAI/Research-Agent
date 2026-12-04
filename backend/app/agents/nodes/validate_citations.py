@@ -7,7 +7,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from backend.app.agents.state import ResearchState
+from backend.app.core.config import settings
 from backend.app.core.logging_utils import make_trace_entry, reset_log_context, set_log_context
+from backend.app.knowledge.store import get_knowledge_store
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,10 @@ _BARE_SRC_GROUP_RE = re.compile(r"(?<!\[)\[(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!
 _PAREN_SRC_GROUP_RE = re.compile(r"(?<!\])\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\)", re.IGNORECASE)
 _NOTIF_CITE_RE = re.compile(r"Notification\s+No\.?\s*(\d+/\d{4})", re.IGNORECASE)
 _CIRC_CITE_RE = re.compile(r"Circular\s+No\.?\s*(\d+/\d+/\d{4})", re.IGNORECASE)
+_STATUTE_CITE_RE = re.compile(
+    r"\b(?:Section\s+\d+[A-Za-z]?(?:\([0-9a-zA-Z]+\))*|Rule\s+\d+[A-Za-z]?(?:\([0-9a-zA-Z]+\))*)(?!\w)",
+    re.IGNORECASE,
+)
 _TAXABILITY_QUERY_RE = re.compile(
     r"\b(?:is\s+gst\s+(?:payable|applicable|leviable|exempt)|under\s+reverse\s+charge|"
     r"rcm\s+applicable|liable\s+to\s+(?:pay\s+)?gst|taxable\s+under\s+gst)\b",
@@ -213,6 +219,16 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
         for num in dict.fromkeys(_CIRC_CITE_RE.findall(audited_report)):
             if num not in evidence_corpus:
                 unverified_claims.append(f"Circular No. {num} cited without direct text match in retrieved sources")
+
+        # Statutory existence & trap check (flags misattributions without falsely flagging valid provisions)
+        try:
+            store = get_knowledge_store(settings.KNOWLEDGE_DB_PATH)
+            for stat_cite in dict.fromkeys(_STATUTE_CITE_RE.findall(audited_report)):
+                check = store.check_citation_existence(stat_cite)
+                if check.get("status") == "trap_misattribution" and check.get("misuse_note"):
+                    unverified_claims.append(f"Statutory Trap Check ({stat_cite}): {check['misuse_note']}")
+        except Exception as stat_err:
+            logger.debug(f"Statutory index check skipped cleanly: {stat_err}")
 
         tiers_used = list(dict.fromkeys(
             e.get("source_tier", "official") for e in evidence_records

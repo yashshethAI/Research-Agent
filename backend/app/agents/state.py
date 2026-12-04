@@ -18,6 +18,8 @@ class ResearchState(BaseModel):
     messages: list[dict[str, Any]] = Field(default_factory=list)
 
     # Dynamic query understanding & clarification
+    gst_category: str = "general"
+    transaction_dates: list[str] = Field(default_factory=list)
     extracted_facts: dict[str, Any] = Field(default_factory=dict)
     assumptions: list[str] = Field(default_factory=list)
     missing_facts: list[str] = Field(default_factory=list)
@@ -34,13 +36,16 @@ class ResearchState(BaseModel):
     search_results: list[dict[str, Any]] = Field(default_factory=list)
     search_feedback: str | None = None
 
-    # Compiled evidence & citation audit
+    # Deterministic calculator trace & compiled evidence
+    calculated_metrics: list[dict[str, Any]] = Field(default_factory=list)
     evidence_records: list[dict[str, Any]] = Field(default_factory=list)
     verification_result: dict[str, Any] = Field(default_factory=dict)
     citation_validation: dict[str, Any] = Field(default_factory=dict)
 
     # Flow control & diagnostics
     retry_count: int = 0
+    verification_retrieval_attempts: int = 0
+    verification_followup_queries: list[str] = Field(default_factory=list)
     should_refine_search: bool = False
     error_message: str | None = None
     llm_unconfigured_guidance: str | None = None

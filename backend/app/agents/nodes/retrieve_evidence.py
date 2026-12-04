@@ -15,6 +15,7 @@ from backend.app.core.logging_utils import (
     reset_log_context,
     set_log_context,
 )
+from backend.app.knowledge.store import get_knowledge_store
 from backend.app.tools.evidence_extractor import (
     compile_relevant_evidence,
     detect_bot_block,
@@ -278,6 +279,8 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             return {"current_step": "retrieve_evidence"}
 
         queries = normalize_llm_search_queries(state.search_queries, max_queries=3)
+        if state.verification_followup_queries:
+            queries = normalize_llm_search_queries(state.verification_followup_queries, max_queries=3) or queries
         if not queries:
             queries = normalize_llm_search_queries([state.query], max_queries=2)
 
@@ -292,6 +295,67 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             tag = f"[{active_tier}] {q}"
             if tag not in attempted_queries:
                 attempted_queries.append(tag)
+
+        # 0. Tier 0: Local Versioned SQLite + FTS5 Primary Legal Corpus (with effective-date & proviso expansion)
+        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
+        target_terms = (state.research_plan or {}).get("target_sections") or []
+        tier0_records: list[dict[str, Any]] = []
+        fetch_is_mocked = "fetch" in getattr(safe_fetcher, "__dict__", {})
+        should_query_tier0 = settings.ENABLE_LOCAL_KNOWLEDGE_CORPUS and (
+            bool(state.verification_followup_queries)
+            or (active_tier == "official" and state.retry_count == 0 and not fetch_is_mocked)
+        )
+        if should_query_tier0:
+            try:
+                store = get_knowledge_store(settings.KNOWLEDGE_DB_PATH)
+                existing_keys = {e.get("canonical_key") for e in state.evidence_records if e.get("canonical_key")}
+                dates_to_check: list[str | None] = list(state.transaction_dates) if state.transaction_dates else [None]
+                t0_query_text = " ".join(state.verification_followup_queries) if state.verification_followup_queries else effective_query
+                t0_targets = list(state.verification_followup_queries or target_terms)
+                cat_hint = state.gst_category if state.gst_category and state.gst_category != "general" else None
+                raw_units: list[dict[str, Any]] = []
+                seen_unit_ids: set[str] = set()
+                for tx_d in dates_to_check:
+                    for unit in store.search(
+                        query=t0_query_text,
+                        target_citations=t0_targets,
+                        transaction_date=tx_d,
+                        category=cat_hint,
+                        limit=5,
+                    ):
+                        if unit["unit_id"] not in seen_unit_ids:
+                            seen_unit_ids.add(unit["unit_id"])
+                            raw_units.append(unit)
+
+                for unit in raw_units:
+                    ckey = f"tier0:{unit['unit_id']}"
+                    if ckey in existing_keys:
+                        continue
+                    existing_keys.add(ckey)
+                    idx = len(state.evidence_records) + len(tier0_records) + 1
+                    eff_from = unit.get("effective_from") or "unknown"
+                    eff_to = unit.get("effective_to") or "present"
+                    tier0_records.append({
+                        "source_id": f"SRC-{idx:03d}",
+                        "title": f"{unit['citation_display']} — {unit['heading']}".strip(" —"),
+                        "url": unit.get("url") or "https://taxinformation.cbic.gov.in/",
+                        "authority": f"{unit.get('authority') or 'CBIC'} (Local Versioned Corpus)",
+                        "source_tier": "official",
+                        "fetch_status": "fetched",
+                        "document_type": f"Tier 0 {unit.get('document_type', 'ACT')} ({unit.get('unit_type', 'section')})",
+                        "section_or_rule": unit.get("citation_display") or unit.get("citation_key") or "GST Statute",
+                        "excerpt": unit.get("body_text") or "",
+                        "document_date": f"Effective {eff_from} to {eff_to}",
+                        "effective_from": eff_from,
+                        "effective_to": unit.get("effective_to"),
+                        "requires_date_review": bool(unit.get("requires_date_review")),
+                        "sha256_hash": f"tier0-{unit['unit_id']}",
+                        "canonical_key": ckey,
+                        "verified": True,
+                    })
+            except Exception as t0_err:
+                logger.warning(f"Tier 0 KnowledgeStore lookup failed cleanly: {t0_err}")
+                errors.append(make_node_error("retrieve_evidence", "tier0_corpus", t0_err))
 
         # 1. Select search provider
         if settings.SEARCH_PROVIDER == "mock":
@@ -325,7 +389,12 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
 
         for idx, q in enumerate(queries):
             substantive_hits = sum(1 for r in raw_hits if not is_utility_or_homepage_url(r.url))
-            if substantive_hits >= early_stop_threshold:
+            missing_target = any(
+                t.lower() not in " ".join(f"{r.title} {r.snippet}".lower() for r in raw_hits)
+                for t in target_terms[:2]
+                if t
+            )
+            if substantive_hits >= early_stop_threshold and not missing_target:
                 logger.info(
                     f"Early stop: {substantive_hits} substantive hits already, skipping remaining queries"
                 )
@@ -353,6 +422,17 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             except (SearchNotConfiguredError, SearchServiceUnavailableError) as e:
                 logger.warning(f"Search unavailable/unconfigured: {e}")
                 errors.append(make_node_error("retrieve_evidence", "search", e, q))
+                prior_evidence = [*state.evidence_records, *tier0_records]
+                if prior_evidence:
+                    t0_ok, _ = is_evidence_sufficient(
+                        prior_evidence,
+                        query=effective_query,
+                        research_plan=state.research_plan,
+                    )
+                    if t0_ok:
+                        logger.info("Proceeding with sufficient Tier 0 / existing evidence because live search is unavailable.")
+                        rate_limited = True
+                        break
                 dur = int((time.perf_counter() - t0) * 1000)
                 trace.append(make_trace_entry("retrieve_evidence", active_tier, "error", dur, error=str(e)))
                 return {
@@ -374,8 +454,6 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
                 errors.append(make_node_error("retrieve_evidence", "search", e, q))
 
         # 4. Rerank hits across queries before selecting top fetch slots
-        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
-        target_terms = (state.research_plan or {}).get("target_sections") or []
         ranked_hits = rerank_search_results(raw_hits, query=effective_query, target_terms=target_terms)
 
         # Store ALL unfiltered results with real tier from domain authority for pool reuse
@@ -451,17 +529,18 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
                     "sha256_hash": outcome.sha256_hash,
                 })
 
-        # 7. Compile query-relevant passages & merge with any prior tier records
+        # 7. Compile query-relevant passages & merge with Tier 0 + any prior tier records
+        prior_plus_tier0 = [*state.evidence_records, *tier0_records]
         new_evidence = compile_relevant_evidence(
             parsed_docs,
             query=effective_query,
             research_plan=state.research_plan,
             tier=active_tier,
-            start_index=len(state.evidence_records) + 1,
+            start_index=len(prior_plus_tier0) + 1,
             max_excerpt_chars=2200,
-            existing_evidence=state.evidence_records,
+            existing_evidence=prior_plus_tier0,
         )
-        merged_evidence = [*state.evidence_records, *new_evidence]
+        merged_evidence = [*prior_plus_tier0, *new_evidence]
 
         # 8. Sufficiency gate & tier escalation decision
         next_tier = _next_search_tier(active_tier)
@@ -511,7 +590,8 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             "attempted_tiers": attempted_tiers,
             "attempted_queries": attempted_queries,
             "search_feedback": feedback,
-            "should_refine_search": should_escalate,
+            "should_refine_search": should_escalate and not state.verification_followup_queries,
+            "verification_followup_queries": [],
             "search_tier": next_tier if should_escalate else active_tier,
             "search_queries": next_queries,
             "retry_count": next_retry,

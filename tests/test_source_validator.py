@@ -13,6 +13,20 @@ def test_private_ip_detection():
     assert validator.is_ip_private_or_restricted("8.8.8.8") is False
 
 
+def test_nat64_and_ipv4_mapped_ssrf_checks():
+    validator = SourceValidator()
+    # Public IPv4 163.227.109.58 / 163.227.109.56 (CBIC) wrapped in RFC 6052 NAT64 or ::ffff:0:0/96
+    assert validator.is_ip_private_or_restricted("64:ff9b::a3e3:6d3a") is False
+    assert validator.is_ip_private_or_restricted("64:ff9b::a3e3:6d38") is False
+    assert validator.is_ip_private_or_restricted("::ffff:163.227.109.58") is False
+
+    # Private / loopback / cloud metadata IPv4 inside NAT64 MUST remain blocked
+    assert validator.is_ip_private_or_restricted("64:ff9b::7f00:1") is True
+    assert validator.is_ip_private_or_restricted("64:ff9b::a9fe:a9fe") is True
+    assert validator.is_ip_private_or_restricted("64:ff9b::0a00:0001") is True
+    assert validator.is_ip_private_or_restricted("::ffff:127.0.0.1") is True
+
+
 def test_invalid_scheme_rejected():
     validator = SourceValidator()
     valid, reason = validator.validate_url("ftp://taxinformation.cbic.gov.in/doc.pdf")

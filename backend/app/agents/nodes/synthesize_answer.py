@@ -119,7 +119,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 "execution_trace": trace,
             }
 
-        # Zero-evidence hallucination guard: never let <26B models guess GST law with 0 retrieved sources
+        # Zero-evidence hallucination guard: never let any model guess GST law with 0 retrieved sources
         if not state.evidence_records:
             tiers_tried = ", ".join(state.attempted_tiers) if state.attempted_tiers else state.search_tier
             retrieval_errors = [e for e in errors if e.get("node") == "retrieve_evidence"]
@@ -163,7 +163,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 "node_errors": errors,
             }
 
-        # Cap evidence to protect <26B model attention window
+        # Cap evidence to protect prompt budget and prevent context dilution across models
         selected_evidence = _prioritize_evidence_for_llm(
             state.evidence_records or [],
             limit=settings.MAX_EVIDENCE_SOURCES_FOR_LLM,
@@ -194,9 +194,17 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             else "No external sources could be retrieved. State clearly what statutory provisions require verification."
         )
 
+        calc_block = ""
+        if state.calculated_metrics:
+            calc_block = (
+                "\n\nDeterministic Calculation Trace (Reproduce exact totals/status without altering inputs):\n"
+                f"{json.dumps(state.calculated_metrics, indent=2)}"
+            )
+
         facts_summary = (
             f"Facts:\n{json.dumps(state.extracted_facts, indent=2)}\n\n"
             f"Assumptions:\n{json.dumps(state.assumptions, indent=2)}"
+            f"{calc_block}"
         )
 
         ist_tz = timezone(timedelta(hours=5, minutes=30))

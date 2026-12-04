@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# System Prompt for GST Legal Research Engine (concise for <26B reliability)
+# System Prompt for GST Legal Research Engine (model-agnostic structured discipline)
 GST_RESEARCHER_SYSTEM_PROMPT = """You are an Indian Indirect Tax Counsel specializing in CGST, IGST, SGST Acts, and CGST Rules, 2017.
 
 CORE RULES:
@@ -11,7 +11,7 @@ CORE RULES:
 5. NO GUESSWORK: Do not fabricate numerical tax calculations or portal menu names.
 """
 
-# Call 1: Compact flat JSON schema + strict fact-first clarification boundaries for <26B models
+# Call 1: Compact flat JSON schema + strict fact-first clarification boundaries (model-agnostic)
 QUERY_UNDERSTANDING_PROMPT = """Analyze this Indian GST query and active conversation context. Return ONLY a single valid JSON object (no commentary outside JSON).
 
 Today's Date: {current_date}
@@ -46,7 +46,7 @@ Current User Query:
 {query}
 """
 
-# Call 2: Easy-to-understand, flexible bulleted advisory optimized for <26B models
+# Call 2: Easy-to-understand, flexible bulleted advisory (model-agnostic)
 UNIFIED_GST_LEGAL_REASONING_PROMPT = """Prepare a clear, accurate Indian GST advisory response.
 
 TEMPORAL REFERENCE BASELINE:
@@ -92,6 +92,9 @@ CITATION & SOURCE TIER RULES:
 - Cite sources inline using a single `SRC-XXX` target per link: `[Section / Circular / Case Name](SRC-001)` or `[SRC-001]` (never `[Label](SRC-001, SRC-002)`). Do NOT invent circular numbers, notification numbers, penalty sections, or URLs not present in Retrieved Evidence.
 - If evidence includes `verified_secondary` or `unverified_fallback` sources (or `snippet_only` extracts), explicitly mention that primary official text was unavailable or supplemented by secondary/unverified commentary.
 
+- DETERMINISTIC CALCULATIONS & CONCEPTS: If a Deterministic Calculation Trace is provided below, reproduce its exact totals, formulas, and INSUFFICIENT_INPUTS notices without altering or dropping any State/branch component. Distinguish related GST mechanisms cleanly: time of supply vs invoice deadline (`Section 31(1)(a)` removal vs delivery); advance GST on services (`Section 13(2)` + `Section 31(3)(d)`/`Rule 50`) vs regular goods advance exemption (`Notification 66/2017-CT`); `Section 9(3)` RCM vs `Section 9(5)` ECO; `GSTR-8` (`Rule 67` ECO TCS) vs `GSTR-6` (ISD); `Rule 48(4)` B2B IRN vs B2C exclusion; `Section 8(a)/(b)` vs `Section 2(90)`.
+- UNDATED QUERIES POLICY: If no transaction date/month is supplied on an amendment-sensitive rule (such as `Section 13(8)(b)` omitted w.e.f. `30 March 2026` or `Section 15(3)(b)` amended w.e.f. `1 November 2026`), state the exact cutoff date and show the conditional Before vs. On/After legal outcome instead of guessing one historical period silently.
+
 Retrieved Evidence:
 {evidence}
 
@@ -104,16 +107,22 @@ Today is {current_date} ({current_fy}). Answer the User Query below directly in 
 
 FINAL_ANSWER_MEMORANDUM_PROMPT = UNIFIED_GST_LEGAL_REASONING_PROMPT
 
-# Call 3: Compact JSON micro-audit for <30B accuracy verification
-VERIFY_ANSWER_PROMPT = """Audit this draft Indian GST advisory strictly against the Retrieved Evidence excerpts.
+# Call 3: Compact JSON claim-level audit (4-state verification)
+VERIFY_ANSWER_PROMPT = """Audit material legal claims, citations, effective dates, and calculations in this draft Indian GST advisory against Retrieved Evidence excerpts.
 Return ONLY a single valid JSON object (no commentary outside JSON).
+
+FOUR-STATE CLAIM CLASSIFICATION:
+- "SUPPORTED": Exact retrieved source text supports the claim and effective date.
+- "CONTRADICTED": Retrieved primary evidence conflicts with a date, threshold, directional rule (e.g. <=13 vs >13), statute number (e.g. Section 2(77) vs Section 8 IGST, Rule 46A vs Rule 48(4), GSTR-6 vs GSTR-8), or repealed/superseded footnote wording in the draft.
+- "MISSING_EVIDENCE": The draft cites a plausible statutory rule/notification/circular absent from retrieved excerpts — do NOT call a real provision "invented" merely because snippets omitted it; suggest a targeted lookup instead.
+- "UNRESOLVED": Evidence or user facts (such as missing preceding-FY turnover or transaction date) are insufficient, requiring qualification or clarification.
 
 JSON KEYS:
 - "status": "PASS" | "WARN" | "FAIL"
-  * "FAIL": draft states a date, threshold, directional rule (e.g. <=13 vs >13), or repealed/superseded footnote wording that contradicts Retrieved Evidence, OR invents a statutory/notification rule absent from Retrieved Evidence.
-  * "WARN": minor omission, missing condition, or relies solely on secondary/unverified commentary.
-  * "PASS": key claims, dates, thresholds, and verdict match Retrieved Evidence.
-- "issues": list of at most 3 objects {{"claim": "...", "severity": "CRITICAL" | "MINOR", "source_id": "SRC-XXX", "correction": "..."}}. Empty list [] if status is "PASS".
+  * "FAIL": any material "CONTRADICTED" claim (wrong threshold, wrong statutory number, wrong effective-date law, or wrong math).
+  * "WARN": "MISSING_EVIDENCE" (needs targeted retrieval) or "UNRESOLVED" qualification/missing facts or relies solely on secondary commentary.
+  * "PASS": key claims, dates, thresholds, calculations, and verdict are "SUPPORTED".
+- "issues": list of at most 3 objects {{"claim": "...", "state": "CONTRADICTED" | "MISSING_EVIDENCE" | "UNRESOLVED", "severity": "CRITICAL" | "MINOR", "source_id": "SRC-XXX", "correction": "...", "suggested_query": "optional exact Section/Rule/Notification query if MISSING_EVIDENCE"}}. Empty list [] if status is "PASS".
 
 User Query:
 {query}

@@ -19,6 +19,7 @@ from backend.app.core.logging_utils import (
     set_log_context,
     strip_thinking_tags,
 )
+from backend.app.knowledge.store import get_knowledge_store
 from backend.app.llm.factory import (
     apply_qwen3_no_think_prefix,
     invoke_llm_with_streaming,
@@ -45,13 +46,19 @@ _VERDICT_LINE_RE = re.compile(
     r"^\*\*(Yes|No|Conditional[^*]*|Further Verification Required)\*\*\s*\[([^\]]+)\]",
     re.MULTILINE,
 )
+_TRAP_CITE_SCAN_RE = re.compile(
+    r"\b(?:Section\s+(?:2\(77\)|2\(5\)|8\(1\)\([ab]\)|9\(5\)|12\(4\)\(a\)|13\(8\)\(b\))|Rule\s+(?:46A|62)|GSTR-6)(?!\w)",
+    re.IGNORECASE,
+)
 
 
 class _VerifyIssue(BaseModel):
     claim: str = ""
+    state: str = ""  # CONTRADICTED | MISSING_EVIDENCE | UNRESOLVED
     severity: str = "MINOR"
     source_id: str = ""
     correction: str = ""
+    suggested_query: str = ""
 
 
 class _VerifySchema(BaseModel):
@@ -84,6 +91,8 @@ def detect_verification_triggers(draft: str, evidence_records: list[dict[str, An
         triggers.append("no_official_source")
     if "not found in the retrieved sources" in draft.lower():
         triggers.append("missing_provision_disclaimer")
+    if _TRAP_CITE_SCAN_RE.search(draft or ""):
+        triggers.append("statutory_confusion_cue")
 
     verdict_match = _VERDICT_LINE_RE.search(draft)
     if verdict_match:
@@ -231,9 +240,70 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
 
         updated_report = draft
         repaired = False
-        has_critical = any((i.severity or "").upper() == "CRITICAL" for i in parsed.issues)
+        followup_queries: list[str] = []
 
-        if (status_upper == "FAIL" or has_critical) and parsed.issues:
+        # Deterministic statutory trap check (catches Section 2(77), Rule 46A, Section 8(1)(a)/(b) regardless of LLM audit)
+        store = get_knowledge_store(settings.KNOWLEDGE_DB_PATH)
+        for cited_hit in dict.fromkeys(_TRAP_CITE_SCAN_RE.findall(draft or "")):
+            check = store.check_citation_existence(cited_hit)
+            if check.get("status") == "trap_misattribution" and check.get("misuse_note"):
+                parsed.issues.append(
+                    _VerifyIssue(
+                        claim=f"Cited '{cited_hit}'",
+                        state="CONTRADICTED",
+                        severity="CRITICAL",
+                        source_id="",
+                        correction=check["misuse_note"],
+                    )
+                )
+                status_upper = "FAIL"
+
+        # Normalize 4-state issue tags and separate MISSING_EVIDENCE from CONTRADICTED
+        resolved_issues: list[_VerifyIssue] = []
+        for iss in parsed.issues:
+            iss_state = (iss.state or "").strip().upper()
+            if iss_state == "MISSING_EVIDENCE":
+                check = store.check_citation_existence(iss.claim)
+                if check.get("exists") and state.verification_retrieval_attempts < 1:
+                    q_hint = (iss.suggested_query or check.get("citation_display") or iss.claim).strip()
+                    if q_hint and q_hint not in followup_queries:
+                        followup_queries.append(q_hint[:100])
+            resolved_issues.append(iss)
+        parsed.issues = resolved_issues
+
+        has_contradiction = any(
+            (i.state or "").upper() == "CONTRADICTED" or (not i.state and (i.severity or "").upper() == "CRITICAL")
+            for i in parsed.issues
+        )
+        if followup_queries and state.verification_retrieval_attempts < 1:
+            dur = int((time.perf_counter() - t0) * 1000)
+            trace.append(
+                make_trace_entry(
+                    "verify_answer",
+                    state.search_tier,
+                    "re_retrieve",
+                    dur,
+                    {"followup_queries": followup_queries},
+                )
+            )
+            return {
+                "current_step": "verify_answer",
+                "final_report": draft,
+                "verification_followup_queries": followup_queries[:3],
+                "verification_retrieval_attempts": state.verification_retrieval_attempts + 1,
+                "verification_result": {
+                    "status": "WARN",
+                    "mode": mode,
+                    "repaired": False,
+                    "triggers": triggers,
+                    "followup_queries": followup_queries[:3],
+                    "issues": [i.model_dump() for i in parsed.issues],
+                },
+                "execution_trace": trace,
+                "node_errors": errors,
+            }
+
+        if (status_upper == "FAIL" or has_contradiction) and parsed.issues:
             if settings.VERIFY_AUTO_REPAIR and llm_factory.is_configured():
                 try:
                     repair_notes = "\n".join(
@@ -290,6 +360,7 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
         return {
             "current_step": "verify_answer",
             "final_report": updated_report,
+            "verification_followup_queries": [],
             "verification_result": result_payload,
             "execution_trace": trace,
             "node_errors": errors,
