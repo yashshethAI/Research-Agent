@@ -15,10 +15,11 @@ def test_query_understanding_prompt_for_small_models():
     assert "{current_fy}" in QUERY_UNDERSTANDING_PROMPT
     assert "{context}" in QUERY_UNDERSTANDING_PROMPT
     assert "{query}" in QUERY_UNDERSTANDING_PROMPT
-    assert "needs_clarification" in QUERY_UNDERSTANDING_PROMPT
-    assert "standard statutory exceptions or conditions" in QUERY_UNDERSTANDING_PROMPT
-    assert "standard textbook or scenario questions" in QUERY_UNDERSTANDING_PROMPT
-    assert "speculative business-profile questions" in QUERY_UNDERSTANDING_PROMPT
+    assert "needs_clarification" not in QUERY_UNDERSTANDING_PROMPT
+    assert "clarification_question" not in QUERY_UNDERSTANDING_PROMPT
+    assert "missing_facts" not in QUERY_UNDERSTANDING_PROMPT
+    assert "stated_facts" in QUERY_UNDERSTANDING_PROMPT
+    assert "Short / underspecified query" in QUERY_UNDERSTANDING_PROMPT
     assert "Example F:" in QUERY_UNDERSTANDING_PROMPT
     assert "Example H:" in QUERY_UNDERSTANDING_PROMPT
     assert "negative facts" in QUERY_UNDERSTANDING_PROMPT
@@ -27,17 +28,22 @@ def test_query_understanding_prompt_for_small_models():
 
 
 def test_unified_gst_legal_reasoning_prompt_structure():
-    """Verify flexible plain-English bullet instructions, temporal anchors, and SRC-ID linking."""
-    assert "clean bullet points" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Do NOT pad answers or force a fixed number of bullets" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Direct Verdict" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Why Yes" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Why No" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Do NOT add a follow-up `Why No` section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Do NOT add a follow-up `Why Yes` section" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    """Verify concise direct conclusion, selective Yes/No, temporal anchors, and SRC-ID linking."""
+    assert "Direct Opening" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Logical Reasoning Bullets" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "**Yes**" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "**No**" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Never open with vague hedging" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Never include introductory preambles" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "STATUTORY DIRECTION & THRESHOLD FIDELITY" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{user_role}" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Never skip operative legal wordings" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "1. **Direct Verdict**:" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "include ONLY `**Why Yes**`" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "include ONLY `**Why No**`" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "NEVER output bracketed status tags" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "NEVER force `**Conditional" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert 'Use `[PERMITTED]`' not in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert 'Use `[APPLICABLE]`' not in UNIFIED_GST_LEGAL_REASONING_PROMPT
 
     assert "{current_date}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{current_fy}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
@@ -54,10 +60,6 @@ def test_unified_gst_legal_reasoning_prompt_structure():
 
     assert "Section 9(1) vs 15(5)" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "183/15/2022" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "[APPLICABLE]" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "[NOT APPLICABLE]" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Which tax is applicable?" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Key Statutory Exceptions" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "OPERATIVE TEXT VS AMENDMENT FOOTNOTES" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{advisory}" in VERIFY_ANSWER_PROMPT
     assert FINAL_ANSWER_MEMORANDUM_PROMPT == UNIFIED_GST_LEGAL_REASONING_PROMPT

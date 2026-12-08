@@ -274,7 +274,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
     trace = list(state.execution_trace)
 
     try:
-        if state.llm_unconfigured_guidance or state.needs_clarification:
+        if state.llm_unconfigured_guidance:
             return {"current_step": "retrieve_evidence"}
 
         queries = normalize_llm_search_queries(state.search_queries, max_queries=3)

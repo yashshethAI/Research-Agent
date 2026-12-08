@@ -18,10 +18,10 @@ from backend.app.llm.factory import llm_factory, research_llm_factory
 
 def test_routing_after_understanding():
     state1 = ResearchState(needs_clarification=True)
-    assert route_after_understanding(state1) == "clarify_or_unconfigured"
+    assert route_after_understanding(state1) == "retrieve"
 
     state2 = ResearchState(llm_unconfigured_guidance="Setup required")
-    assert route_after_understanding(state2) == "clarify_or_unconfigured"
+    assert route_after_understanding(state2) == "unconfigured"
 
     state3 = ResearchState(needs_clarification=False, llm_unconfigured_guidance=None)
     assert route_after_understanding(state3) == "retrieve"
@@ -36,7 +36,7 @@ def test_routing_after_retrieval():
 
 
 @pytest.mark.asyncio
-async def test_understand_query_strips_think_tags_and_triggers_clarification(monkeypatch):
+async def test_understand_query_strips_think_tags_and_skips_clarification(monkeypatch):
     monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
     monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
 
@@ -65,9 +65,11 @@ async def test_understand_query_strips_think_tags_and_triggers_clarification(mon
         query="Is my ITC for FY 2019-20 valid?",
     )
     out = await understand_query_node(state)
-    assert out["needs_clarification"] is True
-    assert "30 Nov 2021" in (out["clarification_prompt"] or "")
-    # site: token stripped deterministically
+    assert out["needs_clarification"] is False
+    assert out["clarification_prompt"] is None
+    assert out["missing_facts"] == []
+    # site: token stripped deterministically and search queries preserved
+    assert len(out["search_queries"]) >= 1
     assert all("site:" not in q for q in out["search_queries"])
     assert out["execution_trace"][0]["node"] == "understand_query"
 
@@ -156,12 +158,12 @@ async def test_validate_citations_resolves_bare_and_parenthetical_src_refs():
                 "verified": True,
             },
         ],
-        final_report="**No** ([NOT PERMITTED])\n- Timeline applies (SRC-002).\n- Reply via DRC-01A [SRC-004], [SRC-002, SRC-004], or [Section 143](SRC-002, SRC-004).",
+        final_report="**No** — DRC-01A procedure applies.\n- Timeline applies (SRC-002).\n- Reply via DRC-01A [SRC-004], [SRC-002, SRC-004], or [Section 143](SRC-002, SRC-004).",
     )
 
     out = await validate_citations_node(state)
     report = out["final_report"]
-    assert "**No** [NOT PERMITTED]" in report
+    assert "**No** — DRC-01A procedure applies." in report
     assert "([SRC-002](https://gstcouncil.gov.in/cir-185.pdf))" in report
     assert "[SRC-004](https://taxinformation.cbic.gov.in/rule142.html)" in report
     assert "Section 143 ([SRC-002](https://gstcouncil.gov.in/cir-185.pdf), [SRC-004](https://taxinformation.cbic.gov.in/rule142.html))" in report
@@ -192,7 +194,7 @@ async def test_validate_citations_adds_secondary_tier_disclosure_when_official_m
 
 
 @pytest.mark.asyncio
-async def test_understand_query_enforces_one_shot_clarification_and_isolates_history(monkeypatch):
+async def test_understand_query_keeps_followup_context_and_ignores_extra_clarify_fields(monkeypatch):
     monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
     monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
     captured_prompts: list[str] = []
@@ -220,21 +222,21 @@ async def test_understand_query_enforces_one_shot_clarification_and_isolates_his
         {"role": "user", "content": "Old FY 2017-18 textile refund question", "metadata": {}},
         {"role": "assistant", "content": "Old textile refund answer", "metadata": {"needs_clarification": False}},
         {"role": "user", "content": "Can my client claim ITC on motor vehicle repair and insurance?", "metadata": {}},
-        {"role": "assistant", "content": "What type of vehicle is it?", "metadata": {"needs_clarification": True}},
+        {"role": "assistant", "content": "ITC on goods transport vehicles is generally eligible.", "metadata": {"needs_clarification": False}},
     ]
     state = ResearchState(
-        conversation_id="conv-one-shot",
-        research_id="res-one-shot",
-        query="It is a goods transport truck for business deliveries",
+        conversation_id="conv-followup",
+        research_id="res-followup",
+        query="What if it is a goods transport truck for business deliveries?",
         messages=history,
     )
     out = await understand_query_node(state)
-    # One-shot clarification prevents looping again
+    # Clarification gate disabled even if mock LLM emits extra clarification fields
     assert out["needs_clarification"] is False
-    # Old unrelated FY 2017-18 textile question must not leak into active context
-    assert "textile refund" not in captured_prompts[0]
-    # Root vehicle question + follow-up preserved together
-    assert "motor vehicle repair and insurance" in out["extracted_facts"]["effective_query"]
+    assert out["clarification_prompt"] is None
+    assert out["missing_facts"] == []
+    # Short/follow-up query receives recent exchange context
+    assert "motor vehicle repair and insurance" in captured_prompts[0]
     assert "goods transport truck" in out["extracted_facts"]["effective_query"]
     # Hallucinated Notification No. 12/2026 stripped from target_sections
     assert "Notification No. 12/2026" not in out["research_plan"]["target_sections"]
@@ -420,7 +422,7 @@ async def test_validate_citations_resolves_label_comma_src_format():
 
 
 @pytest.mark.asyncio
-async def test_validate_citations_flags_verdict_reasoning_mismatch():
+async def test_validate_citations_accepts_plain_yes_no_without_tags():
     state = ResearchState(
         query="Is GST registration mandatory for every business?",
         evidence_records=[
@@ -438,13 +440,14 @@ async def test_validate_citations_flags_verdict_reasoning_mismatch():
             }
         ],
         final_report=(
-            "**No** ([NOT PERMITTED])\n\n"
-            "**Why Yes**\n- Compulsory under [Section 24](SRC-001)."
+            "**No** — registration is not mandatory unless turnover exceeds the Section 22 threshold or a Section 24 trigger applies.\n\n"
+            "- Compulsory registration under [Section 24](SRC-001) applies only to specified categories."
         ),
     )
     out = await validate_citations_node(state)
-    assert "**No** [NOT PERMITTED]" in out["final_report"]
-    assert any("Verdict-Reasoning Mismatch" in c for c in out["citation_validation"]["unverified_claims"])
+    assert out["citation_validation"]["validation_status"] == "Passed"
+    assert out["citation_validation"]["unverified_claims"] == []
+    assert out["citation_validation"]["links_resolved"] == 1
 
 
 @pytest.mark.asyncio
@@ -569,7 +572,7 @@ async def test_understand_query_injects_sections_and_widens_followup_context(mon
 
 
 @pytest.mark.asyncio
-async def test_understand_query_resets_clarification_on_unrelated_new_question(monkeypatch):
+async def test_understand_query_isolates_unrelated_new_question(monkeypatch):
     monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
     monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
     captured_prompts: list[str] = []
@@ -581,8 +584,7 @@ async def test_understand_query_resets_clarification_on_unrelated_new_question(m
                 content=(
                     '{"gst_topics": ["Interest & Penalty", "Section 50"], "financial_year": "FY 2026-27", '
                     '"taxpayer_type": "Regular Registered Taxable Person", '
-                    '"target_sections": ["Section 50", "Section 74"], "needs_clarification": false, '
-                    '"clarification_question": "", "missing_facts": [], '
+                    '"target_sections": ["Section 50", "Section 74"], '
                     '"search_queries": ["GST collected not deposited Section 50 74 consequences"], "time_range": null}'
                 )
             )
@@ -602,60 +604,41 @@ async def test_understand_query_resets_clarification_on_unrelated_new_question(m
         messages=history,
     )
     out = await understand_query_node(state)
-    # Must NOT merge unrelated machinery query even though both mention 'lakh'
+    # Must NOT merge unrelated machinery query even if prior message had legacy clarification metadata
     assert "machinery" not in out["extracted_facts"]["effective_query"].lower()
     active_ctx_section = captured_prompts[0].split("Active Conversation Context:")[1]
     assert "machinery" not in active_ctx_section.lower()
-    assert "new independent gst topic" in active_ctx_section.lower()
+    assert "independent new gst query" in active_ctx_section.lower()
     assert "collects ₹1 lakh GST" in out["extracted_facts"]["effective_query"]
 
 
 @pytest.mark.asyncio
-async def test_understand_query_handles_empty_clarification_question_and_skips_queries(monkeypatch):
+async def test_understand_query_always_produces_search_queries(monkeypatch):
     monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
     monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
 
-    # Case 1: needs_clarification=true with empty question but missing_facts -> synthesizes prompt & skips search queries
-    class _MissingFactsOnlyLLM:
+    class _EmptyQueriesClarifyLLM:
         async def ainvoke(self, messages):
             return SimpleNamespace(
                 content=(
                     '{"gst_topics": ["Input Tax Credit"], "financial_year": "FY 2019-20", '
                     '"taxpayer_type": "Regular Registered Taxable Person", '
                     '"target_sections": ["Section 16(4)"], "needs_clarification": true, '
-                    '"clarification_question": "", "missing_facts": ["GSTR-3B filing date"], '
-                    '"search_queries": ["unused query"], "time_range": null}'
+                    '"clarification_question": "When was GSTR-3B filed?", "missing_facts": ["GSTR-3B filing date"], '
+                    '"search_queries": [], "time_range": null}'
                 )
             )
 
-    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _MissingFactsOnlyLLM())
-    out1 = await understand_query_node(ResearchState(query="Is FY 2019-20 ITC valid?"))
-    assert out1["needs_clarification"] is True
-    assert "GSTR-3B filing date" in (out1["clarification_prompt"] or "")
-    assert out1["search_queries"] == []
-
-    # Case 2: needs_clarification=true with empty question AND empty missing_facts -> falls back to retrieval
-    class _EmptyClarifyLLM:
-        async def ainvoke(self, messages):
-            return SimpleNamespace(
-                content=(
-                    '{"gst_topics": ["Input Tax Credit"], "financial_year": "FY 2019-20", '
-                    '"taxpayer_type": "Regular Registered Taxable Person", '
-                    '"target_sections": ["Section 16(4)"], "needs_clarification": true, '
-                    '"clarification_question": "", "missing_facts": [], '
-                    '"search_queries": ["Section 16(4) ITC time limit"], "time_range": null}'
-                )
-            )
-
-    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _EmptyClarifyLLM())
-    out2 = await understand_query_node(ResearchState(query="What is Section 16(4) time limit?"))
-    assert out2["needs_clarification"] is False
-    assert out2["clarification_prompt"] is None
-    assert len(out2["search_queries"]) >= 1
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda max_tokens=None: _EmptyQueriesClarifyLLM())
+    out = await understand_query_node(ResearchState(query="Is FY 2019-20 ITC valid?"))
+    assert out["needs_clarification"] is False
+    assert out["clarification_prompt"] is None
+    assert out["missing_facts"] == []
+    assert len(out["search_queries"]) >= 1
 
 
 @pytest.mark.asyncio
-async def test_validate_citations_normalizes_taxability_tag_and_adds_snippet_notice():
+async def test_validate_citations_adds_snippet_notice_without_tag_mutation():
     state = ResearchState(
         query="Is GST payable under Reverse Charge on salary paid to a Whole-Time Director under Section 192?",
         evidence_records=[
@@ -671,10 +654,11 @@ async def test_validate_citations_normalizes_taxability_tag_and_adds_snippet_not
                 "verified": False,
             }
         ],
-        final_report="**No** [NOT PERMITTED]\n\n**Why No**\n- Excluded under Schedule III [SRC-001].",
+        final_report="**No** — RCM does not apply to whole-time director salary subject to TDS under Section 192.\n\n- Excluded under Schedule III [SRC-001].",
     )
     out = await validate_citations_node(state)
-    assert "**No** [NOT APPLICABLE]" in out["final_report"]
+    assert out["final_report"].startswith("**No** — RCM does not apply")
+    assert "[NOT APPLICABLE]" not in out["final_report"]
     assert "relies on search snippets" in out["final_report"]
 
 

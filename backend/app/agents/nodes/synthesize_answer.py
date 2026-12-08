@@ -71,7 +71,7 @@ def _prioritize_evidence_for_llm(evidence: list[dict[str, Any]], limit: int) -> 
 
 
 async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
-    """Node 3: Formats setup/clarification responses or synthesizes plain-English bulleted advisory (LLM Call #2)."""
+    """Node 3: Formats setup guidance or synthesizes concise statutory advisory (LLM Call #2)."""
     t0 = time.perf_counter()
     tokens = set_log_context(
         conversation_id=state.conversation_id,
@@ -89,23 +89,6 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             return {
                 "current_step": "synthesize_answer",
                 "final_report": state.llm_unconfigured_guidance,
-                "execution_trace": trace,
-            }
-
-        if state.needs_clarification and state.clarification_prompt:
-            missing_block = "\n".join(f"- {m}" for m in state.missing_facts) if state.missing_facts else ""
-            clarification_response = (
-                "### Clarification Needed Before Final GST Advisory\n\n"
-                "To give you an accurate answer under the right statutory provision, please confirm:\n\n"
-                f"{state.clarification_prompt}\n"
-                + (f"\n**Missing details identified:**\n{missing_block}\n" if missing_block else "")
-                + "\n*Reply with these details to get a tailored advisory, or ask a new GST question directly to start a fresh topic.*"
-            ).strip()
-            dur = int((time.perf_counter() - t0) * 1000)
-            trace.append(make_trace_entry("synthesize_answer", state.search_tier, "clarification", dur))
-            return {
-                "current_step": "synthesize_answer",
-                "final_report": clarification_response,
                 "execution_trace": trace,
             }
 
