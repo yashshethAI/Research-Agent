@@ -16,9 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 def route_after_understanding(state: ResearchState) -> str:
-    """Routes directly to synthesize_answer if unconfigured or clarification is needed."""
-    if state.llm_unconfigured_guidance or state.needs_clarification:
-        return "clarify_or_unconfigured"
+    """Routes directly to synthesize_answer only when the LLM endpoint is unconfigured."""
+    if state.llm_unconfigured_guidance:
+        return "unconfigured"
     return "retrieve"
 
 
@@ -45,7 +45,7 @@ def create_gst_research_graph() -> StateGraph:
         "understand_query",
         route_after_understanding,
         {
-            "clarify_or_unconfigured": "synthesize_answer",
+            "unconfigured": "synthesize_answer",
             "retrieve": "retrieve_evidence",
         },
     )

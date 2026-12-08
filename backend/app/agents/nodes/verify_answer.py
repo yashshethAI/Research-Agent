@@ -41,10 +41,6 @@ _NUMERIC_OR_DATE_CLAIM_RE = re.compile(
     r"notification\s+no\.?\s*\d+/\d{4}|circular\s+no\.?\s*\d+/\d+/\d{4})\b",
     re.IGNORECASE,
 )
-_VERDICT_LINE_RE = re.compile(
-    r"^\*\*(Yes|No|Conditional[^*]*|Further Verification Required)\*\*\s*\[([^\]]+)\]",
-    re.MULTILINE,
-)
 
 
 class _VerifyIssue(BaseModel):
@@ -84,16 +80,6 @@ def detect_verification_triggers(draft: str, evidence_records: list[dict[str, An
         triggers.append("no_official_source")
     if "not found in the retrieved sources" in draft.lower():
         triggers.append("missing_provision_disclaimer")
-
-    verdict_match = _VERDICT_LINE_RE.search(draft)
-    if verdict_match:
-        tag = verdict_match.group(2).strip().upper()
-        has_why_yes = bool(re.search(r"\*\*Why Yes\*\*", draft))
-        has_why_no = bool(re.search(r"\*\*Why No\b", draft))
-        if tag in ("NOT PERMITTED", "NOT APPLICABLE") and has_why_yes and not has_why_no:
-            triggers.append("verdict_branch_mismatch")
-        elif tag in ("PERMITTED", "APPLICABLE") and has_why_no and not has_why_yes:
-            triggers.append("verdict_branch_mismatch")
 
     return triggers
 
@@ -145,7 +131,6 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
         if (
             mode == "off"
             or state.llm_unconfigured_guidance
-            or state.needs_clarification
             or state.error_message
             or not state.evidence_records
             or not (state.final_report or "").strip()
