@@ -67,7 +67,7 @@ async def test_understand_query_strips_think_tags_and_skips_clarification(monkey
     out = await understand_query_node(state)
     assert out["needs_clarification"] is False
     assert out["clarification_prompt"] is None
-    assert out["missing_facts"] == []
+    assert out["missing_facts"] == ["GSTR-3B filing date"]
     # site: token stripped deterministically and search queries preserved
     assert len(out["search_queries"]) >= 1
     assert all("site:" not in q for q in out["search_queries"])
@@ -234,7 +234,7 @@ async def test_understand_query_keeps_followup_context_and_ignores_extra_clarify
     # Clarification gate disabled even if mock LLM emits extra clarification fields
     assert out["needs_clarification"] is False
     assert out["clarification_prompt"] is None
-    assert out["missing_facts"] == []
+    assert out["missing_facts"] == ["Extra detail"]
     # Short/follow-up query receives recent exchange context
     assert "motor vehicle repair and insurance" in captured_prompts[0]
     assert "goods transport truck" in out["extracted_facts"]["effective_query"]
@@ -440,7 +440,7 @@ async def test_validate_citations_accepts_plain_yes_no_without_tags():
             }
         ],
         final_report=(
-            "**No** — registration is not mandatory unless turnover exceeds the Section 22 threshold or a Section 24 trigger applies.\n\n"
+            "**No** — registration is not mandatory solely because business exists; compulsory registration applies only under specified categories.\n\n"
             "- Compulsory registration under [Section 24](SRC-001) applies only to specified categories."
         ),
     )
@@ -448,6 +448,145 @@ async def test_validate_citations_accepts_plain_yes_no_without_tags():
     assert out["citation_validation"]["validation_status"] == "Passed"
     assert out["citation_validation"]["unverified_claims"] == []
     assert out["citation_validation"]["links_resolved"] == 1
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_catches_anchor_mismatch_leaked_headers_and_unretrieved_sections():
+    state = ResearchState(
+        query="What is CGST registration threshold under Notification 10/2023?",
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "IGST Section 13",
+                "url": "https://taxinformation.cbic.gov.in/igst13.html",
+                "authority": "CBIC",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 13",
+                "excerpt": "Section 13 of IGST Act applies to cross-border place of supply.",
+                "sha256_hash": "hash-igst13",
+                "verified": True,
+            }
+        ],
+        final_report=(
+            "Retrieved Legal Evidence (5 Sources)\n\n"
+            "- Threshold applies under [CGST Section 22](SRC-001) and s.7(1)(d) with Notification 10/2023."
+        ),
+    )
+    out = await validate_citations_node(state)
+    report = out["final_report"]
+    # Leaked UI header stripped
+    assert "Retrieved Legal Evidence (5 Sources)" not in report
+    # Mismatched IGST link stripped from CGST Section 22 anchor
+    assert "igst13.html" not in report
+    assert "source mismatch" in report
+    # state.query did not shield unretrieved Notification 10/2023 or fabricated s.7(1)(d)
+    claims = " | ".join(out["citation_validation"]["unverified_claims"])
+    assert "Anchor-source mismatch" in claims
+    assert "Section 7(1)(d)" in claims
+    assert "Notification No. 10/2023" in claims
+
+
+@pytest.mark.asyncio
+async def test_synthesize_answer_injects_allowed_provisions_and_handles_length_cutoff(monkeypatch):
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", "low")
+    captured_prompts: list[str] = []
+
+    class _CutoffThenCompleteLLM:
+        def __init__(self, truncated: bool):
+            self.truncated = truncated
+
+        async def astream(self, messages):
+            captured_prompts.append(messages[1].content)
+            yield SimpleNamespace(
+                content="Partial text" if self.truncated else "**No** — blocked under Section 17(5)(h) [SRC-001].",
+                response_metadata={"finish_reason": "length" if self.truncated else "stop"},
+            )
+
+    monkeypatch.setattr(
+        llm_factory,
+        "get_chat_model",
+        lambda max_tokens=None, reasoning_effort=None: _CutoffThenCompleteLLM(truncated=(reasoning_effort != "none")),
+    )
+    state = ResearchState(
+        query="Is my client's FY 2019-20 ITC valid?",
+        missing_facts=["GSTR-3B filing date"],
+        assumptions=["Regular Registered Taxable Person"],
+        evidence_records=[
+            {
+                "source_id": "SRC-001",
+                "title": "Section 17",
+                "url": "https://taxinformation.cbic.gov.in/sec17.html",
+                "source_tier": "official",
+                "fetch_status": "fetched",
+                "section_or_rule": "Section 17(5)(h)",
+                "excerpt": "Section 17(5)(h) blocks ITC on goods disposed of by way of free samples.",
+            }
+        ],
+    )
+    out = await synthesize_answer_node(state)
+    assert "Allowed Provisions in Retrieved Evidence" in captured_prompts[0]
+    assert "Section 17(5)(h)" in captured_prompts[0]
+    assert "Under-Specified Prompt: true" in captured_prompts[0]
+    assert "GSTR-3B filing date" in captured_prompts[0]
+    assert "blocked under Section 17(5)(h)" in out["final_report"]
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_deterministic_unretrieved_repair_and_rescue_flag(monkeypatch):
+    from backend.app.agents.nodes.verify_answer import verify_answer_node
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(research_llm_factory, "is_configured", lambda: True)
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "risk_only")
+
+    records = [
+        {
+            "source_id": "SRC-001",
+            "title": "Section 16",
+            "url": "https://taxinformation.cbic.gov.in/sec16.html",
+            "source_tier": "official",
+            "fetch_status": "fetched",
+            "section_or_rule": "Section 16(4)",
+            "excerpt": "Section 16(4) specifies the annual return filing cutoff.",
+        }
+    ]
+    draft = "- Valid under Section 16(5) [SRC-001]."
+
+    # 1. With VERIFY_TARGETED_RESCUE=True on attempt 0, routes to 1-hop rescue
+    monkeypatch.setattr(settings, "VERIFY_TARGETED_RESCUE", True)
+    rescue_out = await verify_answer_node(
+        ResearchState(query="FY 2019-20 ITC?", evidence_records=records, final_report=draft)
+    )
+    assert rescue_out["verification_retrieval_attempts"] == 1
+    assert rescue_out["verification_result"]["status"] == "RESCUE_RETRIEVAL"
+    assert any("16(5)" in q for q in rescue_out["verification_followup_queries"])
+
+    # 2. With VERIFY_TARGETED_RESCUE=False, even if Call #3 misses it, deterministic FAIL triggers repair
+    monkeypatch.setattr(settings, "VERIFY_TARGETED_RESCUE", False)
+    monkeypatch.setattr(settings, "VERIFY_AUTO_REPAIR", True)
+
+    class _BlindPassLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(content='{"status": "PASS", "issues": []}')
+
+    class _RepairLLM:
+        async def ainvoke(self, messages):
+            return SimpleNamespace(content="- Cannot confirm retrospective relief: not found in retrieved evidence.")
+
+    monkeypatch.setattr(research_llm_factory, "get_chat_model", lambda **kw: _BlindPassLLM())
+    monkeypatch.setattr(llm_factory, "get_chat_model", lambda **kw: _RepairLLM())
+
+    repaired_out = await verify_answer_node(
+        ResearchState(query="FY 2019-20 ITC?", evidence_records=records, final_report=draft)
+    )
+    assert repaired_out["verification_result"]["status"] == "FAIL"
+    assert repaired_out["verification_result"]["repaired"] is True
+    assert "not found in retrieved evidence" in repaired_out["final_report"]
 
 
 @pytest.mark.asyncio
@@ -633,7 +772,7 @@ async def test_understand_query_always_produces_search_queries(monkeypatch):
     out = await understand_query_node(ResearchState(query="Is FY 2019-20 ITC valid?"))
     assert out["needs_clarification"] is False
     assert out["clarification_prompt"] is None
-    assert out["missing_facts"] == []
+    assert out["missing_facts"] == ["GSTR-3B filing date"]
     assert len(out["search_queries"]) >= 1
 
 
@@ -733,3 +872,67 @@ async def test_understand_query_falls_back_on_wall_clock_timeout(monkeypatch):
     out = await understand_query_node(ResearchState(query="Is e-invoicing mandatory under Rule 48(4)?"))
     assert len(out["search_queries"]) >= 1
     assert any(err["substep"] == "llm_call" for err in out["node_errors"])
+
+
+@pytest.mark.asyncio
+async def test_validate_citations_links_bold_unbracketed_src_and_dedupes_verify_alert():
+    state = ResearchState(
+        query="What is composite supply?",
+        evidence_records=[
+            {
+                "source_id": "SRC-004",
+                "title": "Section 2 (30) in The Central Goods and Services Tax Act, 2017",
+                "url": "https://indiankanoon.org/doc/182505906/",
+                "authority": "Indian Kanoon",
+                "source_tier": "verified_secondary",
+                "fetch_status": "snippet_only",
+                "section_or_rule": "Section 2",
+                "excerpt": 'Section 2 (30) (30) "composite supply" means a supply...',
+                "verified": False,
+            }
+        ],
+        final_report=(
+            "- Defined under Section 2(30) and interpreted in **SRC-004**; also see Section 99.\n\n"
+            "---\n> **Verification Audit Alert**: Cross-check flagged potential discrepancy against retrieved sources:\n"
+            "> - **Claim**: Cited Section 99 → **Correction**: Section 99 is absent from retrieved evidence."
+        ),
+    )
+    out = await validate_citations_node(state)
+    report = out["final_report"]
+    # Bold unbracketed **SRC-004** resolved to clickable Markdown link
+    assert "[SRC-004](https://indiankanoon.org/doc/182505906/)" in report
+    assert "**SRC-004**" not in report
+    assert out["citation_validation"]["links_resolved"] == 1
+    # Section 2 (30) matched cleanly; only Section 99 flagged once without duplicate Citation Audit box
+    assert "Section 2(30)" not in " | ".join(out["citation_validation"]["unverified_claims"])
+    assert "Citation Audit:" not in report
+    assert report.count("Verification Audit Alert") == 1
+
+
+@pytest.mark.asyncio
+async def test_verify_answer_deterministic_mode_skips_llm_audit(monkeypatch):
+    from backend.app.agents.nodes.verify_answer import verify_answer_node
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "ENABLE_ANSWER_VERIFICATION", "deterministic")
+    monkeypatch.setattr(settings, "VERIFY_TARGETED_RESCUE", False)
+    monkeypatch.setattr(
+        research_llm_factory,
+        "get_chat_model",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("Call #3 LLM must not run in deterministic mode")),
+    )
+
+    records = [
+        {
+            "source_id": "SRC-004",
+            "title": "Section 2 (30) in CGST Act",
+            "url": "https://indiankanoon.org/doc/182505906/",
+            "source_tier": "verified_secondary",
+            "fetch_status": "fetched",
+            "excerpt": "Section 2 (30) composite supply definition.",
+        }
+    ]
+    ok_out = await verify_answer_node(
+        ResearchState(query="Composite supply?", evidence_records=records, final_report="- See Section 2(30).")
+    )
+    assert ok_out["verification_result"]["status"] == "PASS"

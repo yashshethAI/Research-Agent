@@ -37,6 +37,8 @@ class ResearchState(BaseModel):
     # Compiled evidence & citation audit
     evidence_records: list[dict[str, Any]] = Field(default_factory=list)
     verification_result: dict[str, Any] = Field(default_factory=dict)
+    verification_retrieval_attempts: int = 0
+    verification_followup_queries: list[str] = Field(default_factory=list)
     citation_validation: dict[str, Any] = Field(default_factory=dict)
 
     # Flow control & diagnostics

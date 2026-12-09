@@ -40,6 +40,8 @@ class _QueryPlanSchema(BaseModel):
     financial_year: str = ""
     taxpayer_type: str = "Regular Registered Taxable Person"
     target_sections: list[str] = Field(default_factory=list)
+    missing_facts: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
     search_queries: list[str] = Field(default_factory=list)
     time_range: str | None = None
 
@@ -239,13 +241,27 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             if len(filtered_targets) >= _MAX_TARGET_SECTIONS:
                 break
 
+        # Dedupe and cap non-blocking analytical missing_facts (0-3)
+        missing_facts: list[str] = []
+        seen_missing: set[str] = set()
+        for mf in parsed_plan.missing_facts or []:
+            mf_clean = (mf or "").strip()
+            if mf_clean and mf_clean.lower() not in seen_missing:
+                seen_missing.add(mf_clean.lower())
+                missing_facts.append(mf_clean)
+                if len(missing_facts) >= 3:
+                    break
+
         # Normalize queries deterministically (cap at 3) and inject missing target sections/threshold cues
         raw_queries = list(parsed_plan.search_queries or [])
         if filtered_targets:
             primary_target = filtered_targets[0]
             if raw_queries and not any(primary_target.lower() in q.lower() for q in raw_queries):
                 raw_queries[0] = f"{primary_target} {raw_queries[0]}"
-        if re.search(r"\b(?:crore|lakh|threshold|turnover|limit|e-?invoic)\b", effective_query, re.IGNORECASE):
+        if (
+            re.search(r"\b(?:crore|lakh|threshold|turnover|limit|e-?invoic)\b", effective_query, re.IGNORECASE)
+            or any("turnover" in mf.lower() or "threshold" in mf.lower() for mf in missing_facts)
+        ):
             if raw_queries and not any("notification" in q.lower() for q in raw_queries):
                 raw_queries.append(f"{' '.join(filtered_targets[:1]) or 'GST'} notification threshold crore")
 
@@ -265,6 +281,10 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             f"Evaluated for {extracted_facts['financial_year']} under active Indian GST law.",
             f"Assumed taxpayer status: {extracted_facts['taxpayer_type']}.",
         ]
+        for extra_a in parsed_plan.assumptions or []:
+            extra_clean = (extra_a or "").strip()
+            if extra_clean and extra_clean not in assumptions and len(assumptions) < 4:
+                assumptions.append(extra_clean)
         research_plan = {
             "target_acts": ["CGST Act, 2017", "IGST Act, 2017"],
             "target_sections": filtered_targets,
@@ -275,6 +295,7 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
         dur = int((time.perf_counter() - t0) * 1000)
         summary = {
             "topics": extracted_facts["gst_topics"],
+            "missing_facts_count": len(missing_facts),
             "queries_count": len(clean_queries),
             "time_range": time_range,
         }
@@ -286,7 +307,7 @@ async def understand_query_node(state: ResearchState) -> dict[str, Any]:
             "messages": messages,
             "extracted_facts": extracted_facts,
             "assumptions": assumptions,
-            "missing_facts": [],
+            "missing_facts": missing_facts,
             "needs_clarification": False,
             "clarification_prompt": None,
             "research_plan": research_plan,

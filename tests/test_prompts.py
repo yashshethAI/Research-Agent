@@ -17,7 +17,8 @@ def test_query_understanding_prompt_for_small_models():
     assert "{query}" in QUERY_UNDERSTANDING_PROMPT
     assert "needs_clarification" not in QUERY_UNDERSTANDING_PROMPT
     assert "clarification_question" not in QUERY_UNDERSTANDING_PROMPT
-    assert "missing_facts" not in QUERY_UNDERSTANDING_PROMPT
+    assert '"missing_facts"' in QUERY_UNDERSTANDING_PROMPT
+    assert '"assumptions"' in QUERY_UNDERSTANDING_PROMPT
     assert "stated_facts" in QUERY_UNDERSTANDING_PROMPT
     assert "Short / underspecified query" in QUERY_UNDERSTANDING_PROMPT
     assert "Example F:" in QUERY_UNDERSTANDING_PROMPT
@@ -28,13 +29,17 @@ def test_query_understanding_prompt_for_small_models():
 
 
 def test_unified_gst_legal_reasoning_prompt_structure():
-    """Verify concise direct conclusion, selective Yes/No, temporal anchors, and SRC-ID linking."""
+    """Verify concise direct conclusion, evidence-only allowlist, abstention, and missing-facts scoping."""
     assert "Direct Opening" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Logical Reasoning Bullets" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "Missing Inputs, Assumptions & Statutory Thresholds" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "STRICT EVIDENCE-ONLY PROVISION ALLOWLIST" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "MANDATORY ABSTENTION ON GAPS" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "{allowed_provisions}" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "**Yes**" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "**No**" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "Never open with vague hedging" in UNIFIED_GST_LEGAL_REASONING_PROMPT
-    assert "Never include introductory preambles" in UNIFIED_GST_LEGAL_REASONING_PROMPT
+    assert "never respond to analytical/brainstorm prompts" in UNIFIED_GST_LEGAL_REASONING_PROMPT.lower()
     assert "STATUTORY DIRECTION & THRESHOLD FIDELITY" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{user_role}" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "1. **Direct Verdict**:" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
@@ -62,6 +67,7 @@ def test_unified_gst_legal_reasoning_prompt_structure():
     assert "183/15/2022" not in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "OPERATIVE TEXT VS AMENDMENT FOOTNOTES" in UNIFIED_GST_LEGAL_REASONING_PROMPT
     assert "{advisory}" in VERIFY_ANSWER_PROMPT
+    assert "internal self-contradiction" in VERIFY_ANSWER_PROMPT
     assert FINAL_ANSWER_MEMORANDUM_PROMPT == UNIFIED_GST_LEGAL_REASONING_PROMPT
 
 
