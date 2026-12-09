@@ -208,13 +208,23 @@ class LLMFactory:
         return ChatOpenAI(**kwargs)
 
 
-async def invoke_llm_with_streaming(llm: Any, messages: list[Any]) -> str:
-    """Streams tokens when supported by the model to keep remote HTTP sockets alive, falling back to ainvoke."""
+async def invoke_llm_with_meta(llm: Any, messages: list[Any]) -> tuple[str, str | None]:
+    """Invokes streaming/non-streaming LLM and returns (visible_text, finish_reason)."""
+    finish_reason: str | None = None
     if hasattr(llm, "astream"):
         parts: list[str] = []
         saw_reasoning = False
         async for chunk in llm.astream(messages):
             extra = getattr(chunk, "additional_kwargs", None) or {}
+            resp_meta = getattr(chunk, "response_metadata", None) or {}
+            chunk_finish = (
+                resp_meta.get("finish_reason")
+                or resp_meta.get("stop_reason")
+                or resp_meta.get("done_reason")
+                or extra.get("finish_reason")
+            )
+            if isinstance(chunk_finish, str) and chunk_finish.strip():
+                finish_reason = chunk_finish.strip()
             if extra.get("reasoning_content") or extra.get("reasoning"):
                 saw_reasoning = True
             content = getattr(chunk, "content", chunk)
@@ -229,11 +239,21 @@ async def invoke_llm_with_streaming(llm: Any, messages: list[Any]) -> str:
             logger.warning(
                 "LLM stream produced reasoning tokens only and empty visible content (likely hit max_tokens)."
             )
-        return result
+        return result, finish_reason
 
     response = await llm.ainvoke(messages)
+    resp_meta = getattr(response, "response_metadata", None) or {}
+    raw_finish = resp_meta.get("finish_reason") or resp_meta.get("stop_reason") or resp_meta.get("done_reason")
+    if isinstance(raw_finish, str) and raw_finish.strip():
+        finish_reason = raw_finish.strip()
     content = getattr(response, "content", response)
-    return content if isinstance(content, str) else str(content)
+    return (content if isinstance(content, str) else str(content)), finish_reason
+
+
+async def invoke_llm_with_streaming(llm: Any, messages: list[Any]) -> str:
+    """Streams tokens when supported by the model to keep remote HTTP sockets alive, falling back to ainvoke."""
+    text, _ = await invoke_llm_with_meta(llm, messages)
+    return text
 
 
 _LEGACY_QWEN3_MODEL_RE = re.compile(r"(?:^|[/:-])qwen3(?:$|[:/-])")

@@ -277,9 +277,13 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
         if state.llm_unconfigured_guidance:
             return {"current_step": "retrieve_evidence"}
 
-        queries = normalize_llm_search_queries(state.search_queries, max_queries=3)
-        if not queries:
-            queries = normalize_llm_search_queries([state.query], max_queries=2)
+        is_rescue_pass = bool(state.verification_followup_queries)
+        if is_rescue_pass:
+            queries = normalize_llm_search_queries(state.verification_followup_queries, max_queries=2)
+        else:
+            queries = normalize_llm_search_queries(state.search_queries, max_queries=3)
+            if not queries:
+                queries = normalize_llm_search_queries([state.query], max_queries=2)
 
         allow_unverified = active_tier == "unverified_fallback"
         target_domains = settings.get_tier_domains(active_tier, max_domains=12)
@@ -482,7 +486,8 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             )
         )
         should_escalate = (
-            not sufficient
+            not is_rescue_pass
+            and not sufficient
             and next_tier is not None
             and state.retry_count < settings.MAX_RESEARCH_RETRIES
             and (not rate_limited or has_pool_for_next)
@@ -515,6 +520,7 @@ async def retrieve_evidence_node(state: ResearchState) -> dict[str, Any]:
             "search_tier": next_tier if should_escalate else active_tier,
             "search_queries": next_queries,
             "retry_count": next_retry,
+            "verification_followup_queries": [],
             "execution_trace": trace,
             "node_errors": errors,
         }

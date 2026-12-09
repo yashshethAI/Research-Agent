@@ -19,7 +19,8 @@ from backend.app.core.logging_utils import (
     set_log_context,
     strip_thinking_tags,
 )
-from backend.app.llm.factory import invoke_llm_with_streaming, llm_factory
+from backend.app.llm.factory import invoke_llm_with_meta, llm_factory
+from backend.app.tools.provision_audit import extract_allowed_provisions
 
 logger = logging.getLogger(__name__)
 
@@ -176,10 +177,18 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             if evidence_blocks
             else "No external sources could be retrieved. State clearly what statutory provisions require verification."
         )
+        allowed_list = extract_allowed_provisions(selected_evidence)
+        allowed_provisions_str = (
+            ", ".join(allowed_list)
+            if allowed_list
+            else "None explicitly detected — state uncertainty and abstain if statutory references are missing."
+        )
 
         facts_summary = (
             f"Facts:\n{json.dumps(state.extracted_facts, indent=2)}\n\n"
-            f"Assumptions:\n{json.dumps(state.assumptions, indent=2)}"
+            f"Assumptions:\n{json.dumps(state.assumptions, indent=2)}\n\n"
+            f"Missing Facts:\n{json.dumps(state.missing_facts, indent=2)}\n"
+            f"Under-Specified Prompt: {'true' if state.missing_facts else 'false'}"
         )
 
         ist_tz = timezone(timedelta(hours=5, minutes=30))
@@ -196,6 +205,7 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
             preceding_fy=preceding_fy,
             query=effective_query,
             facts=facts_summary,
+            allowed_provisions=allowed_provisions_str,
             evidence=evidence_str,
         )
 
@@ -205,21 +215,23 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 HumanMessage(content=prompt),
             ]
             llm = llm_factory.get_chat_model()
-            raw_content = await invoke_llm_with_streaming(llm, messages)
+            raw_content, finish_reason = await invoke_llm_with_meta(llm, messages)
             content_text, think_chars = strip_thinking_tags(raw_content)
             if think_chars:
                 logger.info(f"Stripped {think_chars} chars of <think> tags from Call #2 response")
 
             effort = (llm_factory.reasoning_effort or "").lower()
-            if not content_text.strip() and effort not in ("", "none"):
+            is_truncated = (finish_reason or "").lower() == "length"
+            if (not content_text.strip() or is_truncated) and effort not in ("", "none"):
                 logger.warning(
-                    f"Call #2 returned empty content with reasoning_effort={effort!r}; retrying with reasoning_effort='none'."
+                    f"Call #2 {'truncated (finish_reason=length)' if is_truncated else 'returned empty content'} "
+                    f"with reasoning_effort={effort!r}; retrying with reasoning_effort='none'."
                 )
                 try:
                     retry_llm = llm_factory.get_chat_model(reasoning_effort="none")
                 except TypeError:
                     retry_llm = llm_factory.get_chat_model()
-                raw_content = await invoke_llm_with_streaming(retry_llm, messages)
+                raw_content, finish_reason = await invoke_llm_with_meta(retry_llm, messages)
                 content_text, think_chars = strip_thinking_tags(raw_content)
                 if think_chars:
                     logger.info(f"Stripped {think_chars} chars of <think> tags from Call #2 retry response")
@@ -228,6 +240,12 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 raise RuntimeError("LLM returned empty response (reasoning likely exhausted max_tokens)")
 
             content_text = _clean_advisory_preamble(content_text)
+            if (finish_reason or "").lower() == "length":
+                logger.warning("Call #2 output hit max_tokens (finish_reason=length); appending completeness notice.")
+                content_text = (
+                    content_text.rstrip()
+                    + "\n\n---\n> **Completeness Notice**: Model output reached the configured token limit (`LLM_MAX_TOKENS`) and may be truncated."
+                )
 
             dur = int((time.perf_counter() - t0) * 1000)
             trace.append(make_trace_entry(
@@ -235,7 +253,12 @@ async def synthesize_answer_node(state: ResearchState) -> dict[str, Any]:
                 state.search_tier,
                 "ok",
                 dur,
-                {"llm_sources": len(selected_evidence), "output_chars": len(content_text)},
+                {
+                    "llm_sources": len(selected_evidence),
+                    "allowed_provisions": len(allowed_list),
+                    "finish_reason": finish_reason,
+                    "output_chars": len(content_text),
+                },
             ))
             return {
                 "current_step": "synthesize_answer",

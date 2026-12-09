@@ -26,11 +26,17 @@ export function EvidenceGrid({
   }
 
   return (
-    <section className="evidence-inline-section" aria-label="Retrieved Legal Evidence">
+    <section
+      className="evidence-inline-section"
+      aria-label="Retrieved Legal Evidence Drawer"
+      data-testid="evidence-drawer"
+      data-nosnippet="true"
+    >
       <button
         type="button"
         className="evidence-toggle-header"
         aria-expanded={isExpanded}
+        data-export-ignore="true"
         onClick={() => setIsExpanded((prev) => !prev)}
       >
         <div className="evidence-heading">

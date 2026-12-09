@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     # Answer Verification (Call #3 — Conditional Micro-Audit for <30B Accuracy)
     ENABLE_ANSWER_VERIFICATION: str = "risk_only"
     VERIFY_AUTO_REPAIR: bool = True
+    VERIFY_TARGETED_RESCUE: bool = False
     VERIFY_LLM_MAX_TOKENS: int = 350
 
     # Web Search (Local-First SearXNG)

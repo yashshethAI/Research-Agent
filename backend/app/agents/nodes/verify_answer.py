@@ -25,11 +25,12 @@ from backend.app.llm.factory import (
     llm_factory,
     research_llm_factory,
 )
+from backend.app.tools.provision_audit import extract_allowed_provisions, find_unretrieved_provisions
 
 logger = logging.getLogger(__name__)
 
-_MAX_VERIFY_EXCERPT_CHARS = 1100
-_MAX_VERIFY_EVIDENCE_TOTAL_CHARS = 5000
+_MAX_VERIFY_EXCERPT_CHARS = 2000
+_MAX_VERIFY_EVIDENCE_TOTAL_CHARS = 9000
 
 _FOOTNOTE_EVIDENCE_RE = re.compile(
     r"\b(?:substituted|omitted|for\s+the\s+words|for\s+['\"]{1,2}due\s+date)\b",
@@ -78,8 +79,10 @@ def detect_verification_triggers(draft: str, evidence_records: list[dict[str, An
         triggers.append("numeric_or_date_claims")
     if not any(e.get("source_tier") == "official" for e in evidence_records):
         triggers.append("no_official_source")
-    if "not found in the retrieved sources" in draft.lower():
+    if "not found in the retrieved sources" in draft.lower() or "not found in retrieved evidence" in draft.lower():
         triggers.append("missing_provision_disclaimer")
+    if find_unretrieved_provisions(draft, evidence_records):
+        triggers.append("unretrieved_provisions")
 
     return triggers
 
@@ -144,6 +147,40 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
             }
 
         draft = state.final_report
+        unretrieved = find_unretrieved_provisions(draft, state.evidence_records)
+        if (
+            unretrieved
+            and settings.VERIFY_TARGETED_RESCUE
+            and state.verification_retrieval_attempts == 0
+        ):
+            followup_queries = [
+                f"{u['display']} CGST IGST Rules official notification"
+                for u in unretrieved[:2]
+            ]
+            dur = int((time.perf_counter() - t0) * 1000)
+            trace.append(
+                make_trace_entry(
+                    "verify_answer",
+                    state.search_tier,
+                    "rescue_retrieval",
+                    dur,
+                    {"missing_provisions": [u["display"] for u in unretrieved[:4]]},
+                )
+            )
+            return {
+                "current_step": "verify_answer",
+                "verification_retrieval_attempts": 1,
+                "verification_followup_queries": followup_queries,
+                "verification_result": {
+                    "status": "RESCUE_RETRIEVAL",
+                    "mode": mode,
+                    "triggers": ["unretrieved_provisions"],
+                    "issues": [],
+                    "followup_queries": followup_queries,
+                },
+                "execution_trace": trace,
+            }
+
         triggers = detect_verification_triggers(draft, state.evidence_records)
         if mode == "risk_only" and not triggers:
             dur = int((time.perf_counter() - t0) * 1000)
@@ -152,82 +189,130 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
             )
             return {
                 "current_step": "verify_answer",
+                "verification_followup_queries": [],
                 "verification_result": {"status": "SKIPPED_LOW_RISK", "mode": mode, "triggers": [], "issues": []},
                 "execution_trace": trace,
             }
 
-        factory = research_llm_factory if research_llm_factory.is_configured() else llm_factory
-        if not factory.is_configured():
-            dur = int((time.perf_counter() - t0) * 1000)
-            trace.append(make_trace_entry("verify_answer", state.search_tier, "skipped", dur, {"reason": "unconfigured"}))
-            return {
-                "current_step": "verify_answer",
-                "verification_result": {"status": "SKIPPED", "mode": mode, "triggers": triggers, "issues": []},
-                "execution_trace": trace,
-            }
-
         evidence_text = _build_compressed_evidence(state.evidence_records)
-        effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
-        prompt = VERIFY_ANSWER_PROMPT.format(
-            query=effective_query,
-            advisory=draft[:3500],
-            evidence=evidence_text,
-        )
-        prompt = apply_qwen3_no_think_prefix(prompt, factory.model_name)
+        parsed: _VerifySchema | None = None
+        audit_error_str: str | None = None
 
-        try:
-            try:
-                verify_llm = factory.get_chat_model(
-                    max_tokens=settings.VERIFY_LLM_MAX_TOKENS,
-                    reasoning_effort="none",
-                )
-            except TypeError:
-                verify_llm = factory.get_chat_model(max_tokens=settings.VERIFY_LLM_MAX_TOKENS)
+        if mode == "deterministic":
+            if not unretrieved:
+                dur = int((time.perf_counter() - t0) * 1000)
+                trace.append(make_trace_entry("verify_answer", state.search_tier, "ok", dur, {"status": "PASS", "mode": mode}))
+                return {
+                    "current_step": "verify_answer",
+                    "verification_followup_queries": [],
+                    "verification_result": {"status": "PASS", "mode": mode, "repaired": False, "triggers": triggers, "issues": []},
+                    "execution_trace": trace,
+                }
+            parsed = _VerifySchema(status="FAIL", issues=[])
+        else:
+            factory = research_llm_factory if research_llm_factory.is_configured() else llm_factory
+            if not factory.is_configured():
+                dur = int((time.perf_counter() - t0) * 1000)
+                trace.append(make_trace_entry("verify_answer", state.search_tier, "skipped", dur, {"reason": "unconfigured"}))
+                return {
+                    "current_step": "verify_answer",
+                    "verification_followup_queries": [],
+                    "verification_result": {"status": "SKIPPED", "mode": mode, "triggers": triggers, "issues": []},
+                    "execution_trace": trace,
+                }
 
-            raw_text = await invoke_llm_with_streaming(
-                verify_llm,
-                [
-                    SystemMessage(content="Return valid JSON only. No commentary outside JSON."),
-                    HumanMessage(content=prompt),
-                ],
+            effective_query = (state.extracted_facts or {}).get("effective_query") or state.query
+            prompt = VERIFY_ANSWER_PROMPT.format(
+                query=effective_query,
+                advisory=draft[:3500],
+                evidence=evidence_text,
             )
-            parsed = _VerifySchema.model_validate(_extract_json_object(raw_text))
-        except Exception as audit_err:
-            logger.warning(f"Verification Call #3 failed non-fatally: {audit_err}")
-            errors.append(make_node_error("verify_answer", "llm_audit", audit_err))
-            dur = int((time.perf_counter() - t0) * 1000)
-            trace.append(make_trace_entry("verify_answer", state.search_tier, "error", dur, error=str(audit_err)))
-            return {
-                "current_step": "verify_answer",
-                "verification_result": {
-                    "status": "ERROR",
-                    "mode": mode,
-                    "triggers": triggers,
-                    "issues": [],
-                    "error": str(audit_err),
-                },
-                "execution_trace": trace,
-                "node_errors": errors,
-            }
+            prompt = apply_qwen3_no_think_prefix(prompt, factory.model_name)
+
+            try:
+                try:
+                    verify_llm = factory.get_chat_model(
+                        max_tokens=settings.VERIFY_LLM_MAX_TOKENS,
+                        reasoning_effort="none",
+                    )
+                except TypeError:
+                    verify_llm = factory.get_chat_model(max_tokens=settings.VERIFY_LLM_MAX_TOKENS)
+
+                raw_text = await invoke_llm_with_streaming(
+                    verify_llm,
+                    [
+                        SystemMessage(content="Return valid JSON only. No commentary outside JSON."),
+                        HumanMessage(content=prompt),
+                    ],
+                )
+                parsed = _VerifySchema.model_validate(_extract_json_object(raw_text))
+            except Exception as audit_err:
+                logger.warning(f"Verification Call #3 failed non-fatally: {audit_err}")
+                errors.append(make_node_error("verify_answer", "llm_audit", audit_err))
+                audit_error_str = str(audit_err)
+                if not unretrieved:
+                    dur = int((time.perf_counter() - t0) * 1000)
+                    trace.append(make_trace_entry("verify_answer", state.search_tier, "error", dur, error=audit_error_str))
+                    return {
+                        "current_step": "verify_answer",
+                        "verification_followup_queries": [],
+                        "verification_result": {
+                            "status": "ERROR",
+                            "mode": mode,
+                            "triggers": triggers,
+                            "issues": [],
+                            "error": audit_error_str,
+                        },
+                        "execution_trace": trace,
+                        "node_errors": errors,
+                    }
+                parsed = _VerifySchema(status="FAIL", issues=[])
+
+        merged_issues = list(parsed.issues)
+        existing_blob = " ".join(f"{i.claim} {i.correction}".lower() for i in merged_issues)
+        deterministic_added = False
+        for item in unretrieved:
+            if item["display"].lower() not in existing_blob and item["key"].lower() not in existing_blob:
+                deterministic_added = True
+                if len(merged_issues) < 5:
+                    merged_issues.append(
+                        _VerifyIssue(
+                            claim=f"Cited {item['display']}",
+                            severity="CRITICAL",
+                            source_id="",
+                            correction=(
+                                f"{item['display']} is absent from retrieved evidence. Remove this unretrieved "
+                                "citation and state that it was not found in retrieved sources."
+                            ),
+                        )
+                    )
 
         status_upper = (parsed.status or "PASS").strip().upper()
-        if status_upper not in ("PASS", "WARN", "FAIL"):
-            status_upper = "WARN" if parsed.issues else "PASS"
+        if unretrieved or deterministic_added:
+            status_upper = "FAIL"
+        elif status_upper not in ("PASS", "WARN", "FAIL"):
+            status_upper = "WARN" if merged_issues else "PASS"
 
         updated_report = draft
         repaired = False
-        has_critical = any((i.severity or "").upper() == "CRITICAL" for i in parsed.issues)
+        has_critical = any((i.severity or "").upper() == "CRITICAL" for i in merged_issues)
 
-        if (status_upper == "FAIL" or has_critical) and parsed.issues:
+        if (status_upper == "FAIL" or has_critical) and merged_issues:
             if settings.VERIFY_AUTO_REPAIR and llm_factory.is_configured():
                 try:
+                    allowed_list = extract_allowed_provisions(state.evidence_records)
+                    allowed_str = ", ".join(allowed_list) if allowed_list else "None"
                     repair_notes = "\n".join(
-                        f"- {i.claim} -> {i.correction} ({i.source_id})"
-                        for i in parsed.issues
+                        f"- {i.claim} -> {i.correction}{f' ({i.source_id})' if i.source_id else ''}"
+                        for i in merged_issues
                     )
                     repair_prompt = (
-                        "Revise ONLY the flagged errors in the GST advisory below using the corrections "
-                        "and Retrieved Evidence. Keep the exact bullet format and SRC-XXX links.\n\n"
+                        "Revise ONLY the flagged errors in the GST advisory below using the corrections and Evidence.\n"
+                        "- Remove any Section, Rule, Notification, Circular, or Finance Act number absent from Evidence "
+                        "and replace it with an explicit statement that the provision was not found in retrieved evidence.\n"
+                        "- NEVER invent or substitute any new citation not listed in Allowed Provisions or Evidence.\n"
+                        "- Keep the exact bullet format and SRC-XXX links.\n\n"
+                        f"Allowed Provisions: {allowed_str}\n\n"
                         f"Corrections required:\n{repair_notes}\n\n"
                         f"Original Advisory:\n{draft}\n\n"
                         f"Evidence:\n{evidence_text}"
@@ -249,17 +334,19 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
                         repaired = True
                 except Exception as repair_err:
                     logger.warning(f"Verification auto-repair failed; appending audit banner instead: {repair_err}")
-                    updated_report = draft.rstrip() + _format_audit_banner(status_upper, parsed.issues)
+                    updated_report = draft.rstrip() + _format_audit_banner(status_upper, merged_issues)
             else:
-                updated_report = draft.rstrip() + _format_audit_banner(status_upper, parsed.issues)
+                updated_report = draft.rstrip() + _format_audit_banner(status_upper, merged_issues)
 
-        result_payload = {
+        result_payload: dict[str, Any] = {
             "status": status_upper,
             "mode": mode,
             "repaired": repaired,
             "triggers": triggers,
-            "issues": [i.model_dump() for i in parsed.issues],
+            "issues": [i.model_dump() for i in merged_issues],
         }
+        if audit_error_str:
+            result_payload["audit_error"] = audit_error_str
         dur = int((time.perf_counter() - t0) * 1000)
         trace.append(
             make_trace_entry(
@@ -267,14 +354,15 @@ async def verify_answer_node(state: ResearchState) -> dict[str, Any]:
                 state.search_tier,
                 "ok",
                 dur,
-                {"status": status_upper, "triggers": len(triggers), "issues": len(parsed.issues)},
+                {"status": status_upper, "triggers": len(triggers), "issues": len(merged_issues)},
             )
         )
-        logger.info(f"Completed verify_answer in {dur}ms: status={status_upper} issues={len(parsed.issues)}")
+        logger.info(f"Completed verify_answer in {dur}ms: status={status_upper} issues={len(merged_issues)}")
 
         return {
             "current_step": "verify_answer",
             "final_report": updated_report,
+            "verification_followup_queries": [],
             "verification_result": result_payload,
             "execution_trace": trace,
             "node_errors": errors,

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from backend.app.agents.state import ResearchState
 from backend.app.core.logging_utils import make_trace_entry, reset_log_context, set_log_context
+from backend.app.tools.provision_audit import anchor_matches_record, find_unretrieved_provisions
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +21,16 @@ _LABEL_SRC_GROUP_RE = re.compile(
 )
 _BARE_SRC_GROUP_RE = re.compile(r"(?<!\[)\[(SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\](?!\()", re.IGNORECASE)
 _PAREN_SRC_GROUP_RE = re.compile(r"(?<!\])\((SRC-\d{3}(?:\s*,\s*SRC-\d{3})*)\)", re.IGNORECASE)
-_NOTIF_CITE_RE = re.compile(r"Notification\s+No\.?\s*(\d+/\d{4})", re.IGNORECASE)
-_CIRC_CITE_RE = re.compile(r"Circular\s+No\.?\s*(\d+/\d+/\d{4})", re.IGNORECASE)
+_UNBRACKETED_SRC_RE = re.compile(r"\*{0,2}\b(SRC-\d{3})\b\*{0,2}", re.IGNORECASE)
+_VERIFY_ALERT_SPLIT_RE = re.compile(
+    r"^(.*?)(\n\n---\n>\s*\*\*Verification Audit Alert\*\*.*)$",
+    re.DOTALL,
+)
+_LEAKED_INTERNAL_LINE_RE = re.compile(
+    r"(?im)^[ \t>*-]*(?:#{1,4}\s*)?(?:Retrieved\s+Legal\s+Evidence\s*\(\d+\s*Sources?\)|"
+    r"Retrieved\s+Evidence:|Facts\s*&\s*Assumptions:|"
+    r"Allowed\s+Provisions\s+in\s+Retrieved\s+Evidence[^:\n]*:)\s*$"
+)
 
 
 async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
@@ -68,10 +77,14 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
         evidence_hosts: set[str] = {
             (urlparse(u).hostname or "").lower() for u in evidence_urls if urlparse(u).hostname
         }
-        evidence_corpus = " ".join(
-            f"{e.get('title', '')} {e.get('section_or_rule', '')} {e.get('excerpt', '')}"
-            for e in evidence_records
-        ) + f" {state.query}"
+
+        def _find_matching_record(label: str, preferred_rec: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
+            if preferred_rec and preferred_rec.get("url") and anchor_matches_record(label, preferred_rec):
+                return preferred_rec, True
+            for candidate in evidence_records:
+                if candidate.get("url") and anchor_matches_record(label, candidate):
+                    return candidate, True
+            return preferred_rec, False
 
         unverified_claims: list[str] = []
         links_resolved = 0
@@ -108,10 +121,14 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             if src_match:
                 src_id = src_match.group(1).upper()
                 rec = by_id.get(src_id)
-                if rec and rec.get("url"):
+                matched_rec, aligned = _find_matching_record(label, rec)
+                if matched_rec and matched_rec.get("url") and aligned:
                     links_resolved += 1
-                    return f"[{label}]({rec['url']})"
+                    return f"[{label}]({matched_rec['url']})"
                 links_stripped += 1
+                if rec and rec.get("url") and not aligned:
+                    unverified_claims.append(f"Anchor-source mismatch for '{label}' linked to {src_id}")
+                    return f"{label} *(source mismatch — unverified)*"
                 unverified_claims.append(f"Unresolved source reference: {target}")
                 return f"{label} *(source reference unverified)*"
 
@@ -139,10 +156,14 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             if len(tokens_list) == 1:
                 src_id = tokens_list[0]
                 rec = by_id.get(src_id)
-                if rec and rec.get("url"):
+                matched_rec, aligned = _find_matching_record(label, rec)
+                if matched_rec and matched_rec.get("url") and aligned:
                     links_resolved += 1
-                    return f"[{label}]({rec['url']})"
+                    return f"[{label}]({matched_rec['url']})"
                 links_stripped += 1
+                if rec and rec.get("url") and not aligned:
+                    unverified_claims.append(f"Anchor-source mismatch for '{label}' linked to {src_id}")
+                    return f"{label} *(source mismatch — unverified)*"
                 unverified_claims.append(f"Unresolved source reference: {src_id}")
                 return f"{label} *(source reference unverified)*"
             return f"{label} ({_resolve_src_list(raw_group)})"
@@ -161,14 +182,42 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             audited_report,
         )
 
-        # Dynamically check cited Notification & Circular numbers against retrieved evidence corpus
-        for num in dict.fromkeys(_NOTIF_CITE_RE.findall(audited_report)):
-            if num not in evidence_corpus:
-                unverified_claims.append(f"Notification No. {num} cited without direct text match in retrieved sources")
+        # Pass 3b: Convert bare or bold unbracketed **SRC-004** / SRC-004 outside existing Markdown links
+        def _replace_outside_md_links(text: str) -> str:
+            out_parts: list[str] = []
+            cursor = 0
+            for link_m in _MD_LINK_RE.finditer(text):
+                segment = text[cursor : link_m.start()]
+                out_parts.append(_UNBRACKETED_SRC_RE.sub(lambda m: _resolve_src_list(m.group(1)), segment))
+                out_parts.append(link_m.group(0))
+                cursor = link_m.end()
+            out_parts.append(_UNBRACKETED_SRC_RE.sub(lambda m: _resolve_src_list(m.group(1)), text[cursor:]))
+            return "".join(out_parts)
 
-        for num in dict.fromkeys(_CIRC_CITE_RE.findall(audited_report)):
-            if num not in evidence_corpus:
-                unverified_claims.append(f"Circular No. {num} cited without direct text match in retrieved sources")
+        audited_report = _replace_outside_md_links(audited_report)
+
+        # Separate any Verification Audit Alert banner appended by verify_answer before Pass 5
+        verify_banner = ""
+        banner_match = _VERIFY_ALERT_SPLIT_RE.match(audited_report)
+        if banner_match:
+            audited_report = banner_match.group(1)
+            verify_banner = banner_match.group(2)
+
+        # Pass 4: Strip any leaked internal prompt or UI drawer headings
+        audited_report = _LEAKED_INTERNAL_LINE_RE.sub("", audited_report)
+        audited_report = re.sub(r"\n{3,}", "\n\n", audited_report).strip()
+
+        # Pass 5: Strict final gate auditing ALL cited Sections, Rules, Notifications & Circulars against evidence_records only
+        extra_unretrieved_for_banner = 0
+        for item in find_unretrieved_provisions(audited_report, evidence_records):
+            claim_msg = f"{item['display']} cited without direct text match in retrieved sources"
+            if claim_msg not in unverified_claims:
+                unverified_claims.append(claim_msg)
+            if not verify_banner or item["display"].lower() not in verify_banner.lower():
+                extra_unretrieved_for_banner += 1
+
+        if verify_banner:
+            audited_report = (audited_report.rstrip() + verify_banner) if audited_report else verify_banner.lstrip()
 
         tiers_used = list(dict.fromkeys(
             e.get("source_tier", "official") for e in evidence_records
@@ -188,7 +237,10 @@ async def validate_citations_node(state: ResearchState) -> dict[str, Any]:
             notices.append(
                 "Note: Primary official portals did not return matching extracts for this query; verified secondary commentary was consulted and should be cross-checked against CBIC notifications/acts."
             )
-        if unverified_claims:
+        needs_citation_notice = bool(unverified_claims) and (
+            not verify_banner or links_stripped > 0 or extra_unretrieved_for_banner > 0
+        )
+        if needs_citation_notice:
             notices.append(
                 f"Citation Audit: {len(unverified_claims)} citation(s) or external link(s) could not be matched directly in retrieved extracts and were stripped or flagged for verification."
             )
